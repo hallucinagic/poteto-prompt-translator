@@ -1,0 +1,38 @@
+Unofficial Learning Tool - About & Attribution
+
+[FIXED NOTICE]
+Poteto Prompt Translator is an unofficial learning tool. It is not
+affiliated with, authorized by, or endorsed by Lauren Tan (@poteto), SpaceX SI, xAI,
+or Cursor, and does not use their portrait or likeness.
+
+[poteto/distilled Attribution & Disclaimer]
+MIT License
+Copyright (c) 2026 DeaglePC
+
+Attribution & Disclaimer:
+This repository is an unofficial community distillation inspired by public posts,
+talks, and MIT-licensed open-source repositories (cursor/plugins/pstack,
+poteto/how, poteto/brainmaxxing, poteto/noodle) by Lauren Tan (@poteto),
+cross-referenced with poteto.fyi and community collections. It is not affiliated
+with or endorsed by Lauren Tan, SpaceX SI, xAI, or Cursor.
+
+All core ideas, original prompts, and pstack principles belong to the original
+author Lauren Tan (@poteto).
+
+[Quotation Boundary]
+This app displays only short verbatim English quotes, entry titles, one first-hand
+source link and an editor's note explicitly marked as not an original quote.
+It does not reproduce full copyrighted articles or store full-text copies.
+
+[Other Source Licenses]
+- cursor/plugins/pstack: MIT License (Copyright Lauren Tan / cursor/plugins)
+- songth1ef/awesome-100x-prompts: CC BY 4.0 (Attribution 4.0 International,
+  attribution elements present plus change notice)
+- poteto/brainmaxxing, poteto/how, poteto/noodle: MIT License
+- poteto.fyi and original X posts / interviews: short quote + attribution +
+  first-hand link only
+- poteto/verification-skill-example: no redistribution grant, excluded under CI-A7
+
+[English Corpus]
+302 authoritative entries, concise titles, verbatim short English quotes,
+editor's notes and first-hand links; FTS5 BM25 retrieval over English tokens.

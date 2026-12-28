@@ -1,0 +1,8 @@
+{
+  "status": "CHECKED",
+  "checked": 394,
+  "urls_total": 394,
+  "backoff_sec": 2.0,
+  "dead_links": [],
+  "note": "Actual HEAD probe results; an individual dead link is a review item, not a release blocker"
+}

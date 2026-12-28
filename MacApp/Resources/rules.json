@@ -1,0 +1,836 @@
+{
+  "schema_version": "1.0",
+  "scoring_config": {
+    "base_weight": {
+      "S1": 1.0,
+      "S2": 1.0,
+      "S3": 1.0,
+      "S4": 0.8,
+      "S5": 0.8
+    },
+    "domain_bonus": {
+      "ui_visual": {
+        "bonus": 0.5,
+        "terms": [
+          "page",
+          "interface",
+          "button",
+          "layout",
+          "font size",
+          "whitespace",
+          "above the fold"
+        ]
+      },
+      "performance": {
+        "bonus": 0.5,
+        "terms": [
+          "latency",
+          "loading",
+          "frame rate",
+          "spinner",
+          "lag"
+        ]
+      },
+      "code_test": {
+        "bonus": 0.5,
+        "terms": [
+          "bug",
+          "error",
+          "api",
+          "test",
+          "commit"
+        ]
+      },
+      "writing": {
+        "bonus": 0.5,
+        "terms": [
+          "copy",
+          "tone",
+          "headline",
+          "post"
+        ]
+      },
+      "cap": 1.0
+    },
+    "length_bonus": {
+      "short_max_chars": 25,
+      "short_bonus": 2.0,
+      "long_min_chars": 120,
+      "long_bonus": -0.5
+    },
+    "tie_break": "strategy_specificity_desc(S5>S4>S3>S2>S1) -> priority_asc -> weight_desc",
+    "combination": {
+      "primary": 1,
+      "secondary_max": 1,
+      "secondary_min_ratio": 0.6,
+      "secondary_constraint_max_chars": 30
+    },
+    "output_length": {
+      "body_min_chars": 60,
+      "body_max_chars": 160,
+      "change_note_max_chars": 30,
+      "citation_max": 2,
+      "mapping_note_max_chars": 40
+    }
+  },
+  "s1_fallback_whitelist": [
+    "pstack:principle:attack-the-premise",
+    "pstack:principle:foundational-thinking",
+    "pstack:principle:experience-first"
+  ],
+  "guardrails": [
+    {
+      "id": "G-FIRST-EYE-NEXT-ACTION",
+      "semantics": "State what the user sees first and what the next action is",
+      "status": "active"
+    },
+    {
+      "id": "G-ACTUAL-SIZE",
+      "semantics": "Check reading order and interaction comfort at real size and in the real environment",
+      "status": "active"
+    },
+    {
+      "id": "G-ACCEPTANCE-CRITERIA",
+      "semantics": "Give decidable acceptance criteria instead of subjective adjectives",
+      "status": "active"
+    },
+    {
+      "id": "G-REAL-ARTIFACT",
+      "semantics": "Verify with a real artifact or real data; never accept 'it compiled' or self-report",
+      "status": "active"
+    },
+    {
+      "id": "G-REPRO-BEFORE-FIX",
+      "semantics": "Reproduce and record full context before fixing",
+      "status": "active"
+    },
+    {
+      "id": "G-PROPERTY-TEST",
+      "semantics": "Turn the fix into a property test or automatically rerunnable check",
+      "status": "active"
+    },
+    {
+      "id": "G-PRUNE-FIRST",
+      "semantics": "Prune redundancy before adding, keeping the surface from growing",
+      "status": "active"
+    }
+  ],
+  "rewrite_templates": [
+    {
+      "id": "T-S1-VISUAL",
+      "strategy": "S1",
+      "skeleton": "Elevate the {object} along {professional_dimensions}. State what the user should notice first and what the next action is. Pick the highest-impact item from {dimension_list}. Check reading order and interaction comfort at real size.",
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    },
+    {
+      "id": "T-S1-FIVEQ",
+      "strategy": "S1",
+      "skeleton": "Do not jump to a solution. Restate in one sentence the real problem, who it is for, and what is currently missing; list 2-3 acceptance criteria that decide whether it is done right, then name the single highest-leverage starting point.",
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    },
+    {
+      "id": "T-S1-GENERIC",
+      "strategy": "S1",
+      "skeleton": "Restate the goal and the problem you understand from my exact words; if ambiguous, list the 2-3 most likely interpretations and the signals that distinguish them. Add the acceptance criteria I did not state, then give the first step.",
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    },
+    {
+      "id": "T-S2-TERMS",
+      "strategy": "S2",
+      "skeleton": "Convert my colloquial phrase '{colloquial}' into executable professional dimensions: {term_mapping}. Name 2-3 distinct problems it could mean and the signals that separate them, choose the most likely one with a reason, rewrite the request using these terms, and give a verification method.",
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    },
+    {
+      "id": "T-S3-DEEPEN",
+      "strategy": "S3",
+      "skeleton": "Make this task deeper, not bigger. State the one extra thing a top practitioner in this domain would do without being asked, what raw material they would start from, and which method they would use. Rewrite the instruction accordingly and verify it against a real artifact.",
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    },
+    {
+      "id": "T-S3-SUBTRACT",
+      "strategy": "S3",
+      "skeleton": "Before adding anything, remove unused, duplicated or placeholder parts of {object}. On that simpler baseline keep only changes that serve the core path, and explain who each item helps and how.",
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    },
+    {
+      "id": "T-S3-FIRSTPRINCIPLES",
+      "strategy": "S3",
+      "skeleton": "Do not copy the reference. Assume this requirement was the core premise from day one and redesign it: write down the real constraint to solve, then give 1-2 design choices that differ from the reference with the trade-offs.",
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    },
+    {
+      "id": "T-S3-DESIGNSPACE",
+      "strategy": "S3",
+      "skeleton": "Where no precedent exists, build 2-3 prototype options that can be compared side by side, state each option's cost and best-fit scenario, choose one from actual observation rather than preference, then refine it.",
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    },
+    {
+      "id": "T-S4-DELUSIONAL",
+      "strategy": "S4",
+      "skeleton": "Set the goal high enough to prevent the same class of failure from recurring: {ambitious_goal}. Write down the shared premise behind this failure and test it directly; turn the fix into an automatically rerunnable check or structural constraint; finally run the real flow and provide records proving it holds.",
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    },
+    {
+      "id": "T-S4-LEVER",
+      "strategy": "S4",
+      "skeleton": "Do not repeat manual work. Build one minimal unit first, then turn the procedure into a rerunnable tool, script or check, and verify with the same unit that it reproduces the result. Deliver the tool itself as part of the output.",
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    },
+    {
+      "id": "T-S5-ROOTCAUSE",
+      "strategy": "S5",
+      "skeleton": "Reproduce the symptom first and record the real state. Trace every symptom back to the first place the system went wrong, list the shared premise behind earlier fixes and test it directly; fix the pattern that produces the bug instead of a single instance, then prove the fix on the real flow.",
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    },
+    {
+      "id": "T-S5-PROVE",
+      "strategy": "S5",
+      "skeleton": "Before declaring completion, verify with a real artifact: run the feature, read actual values, inspect the diff. Do not substitute 'it compiled' or self-report for evidence. If the check fails, question the observation method first and provide a rerunnable verification script.",
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    }
+  ],
+  "local_rules": [
+    {
+      "id": "S1:ui_visual_polish",
+      "strategy": "S1",
+      "intent": "Vague visual intent",
+      "pain_tag": "Unclear Expression",
+      "pattern_regex": "",
+      "trigger_terms": {
+        "premium": 2.5,
+        "polished": 2.5,
+        "sleek": 2.5,
+        "refined": 2.5,
+        "beautiful": 2.5,
+        "classy": 2.5,
+        "professional": 2.5,
+        "high-end": 2.5
+      },
+      "expansion_terms": {
+        "premium": [
+          "visual hierarchy",
+          "whitespace",
+          "contrast",
+          "type scale",
+          "interaction feedback"
+        ],
+        "polished": [
+          "detail consistency"
+        ]
+      },
+      "template_id": "T-S1-VISUAL",
+      "fallback_entry_ids": [
+        "pstack:principle:experience-first",
+        "pstack:skill:in-your-own-words"
+      ],
+      "guardrail_ids": [
+        "G-FIRST-EYE-NEXT-ACTION",
+        "G-ACTUAL-SIZE"
+      ],
+      "priority": 10,
+      "weight": 2.5,
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    },
+    {
+      "id": "S1:vague_optimize",
+      "strategy": "S1",
+      "intent": "Vague goal",
+      "pain_tag": "Unclear Expression",
+      "pattern_regex": "",
+      "trigger_terms": {
+        "optimize": 2.5,
+        "improve": 2.5,
+        "enhance": 2.5,
+        "tweak": 2.5,
+        "make it better": 2.5,
+        "fix it up": 2.5
+      },
+      "expansion_terms": {},
+      "template_id": "T-S1-FIVEQ",
+      "fallback_entry_ids": [
+        "pstack:skill:in-your-own-words",
+        "pstack:principle:attack-the-premise"
+      ],
+      "guardrail_ids": [
+        "G-ACCEPTANCE-CRITERIA"
+      ],
+      "priority": 20,
+      "weight": 2.0,
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    },
+    {
+      "id": "S1:missing_acceptance",
+      "strategy": "S1",
+      "intent": "Missing acceptance criteria",
+      "pain_tag": "Missing Acceptance",
+      "pattern_regex": "",
+      "trigger_terms": {
+        "build me": 2.5,
+        "write me": 2.5,
+        "make me": 2.5,
+        "create a": 2.5
+      },
+      "condition": "local rule activation",
+      "expansion_terms": {},
+      "template_id": "T-S1-FIVEQ",
+      "fallback_entry_ids": [
+        "pstack:skill:in-your-own-words",
+        "pstack:principle:foundational-thinking"
+      ],
+      "guardrail_ids": [
+        "G-ACCEPTANCE-CRITERIA"
+      ],
+      "priority": 30,
+      "weight": 1.5,
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    },
+    {
+      "id": "S1:vague_dissatisfaction",
+      "strategy": "S1",
+      "intent": "Dissatisfied without specifics",
+      "pain_tag": "Unclear Expression",
+      "pattern_regex": "",
+      "trigger_terms": {
+        "not right": 2.5,
+        "not good enough": 2.5,
+        "feels off": 2.5,
+        "something is wrong": 2.5,
+        "whatever": 2.5,
+        "you decide": 2.5
+      },
+      "expansion_terms": {},
+      "template_id": "T-S1-FIVEQ",
+      "fallback_entry_ids": [
+        "pstack:principle:attack-the-premise",
+        "pstack:skill:in-your-own-words"
+      ],
+      "guardrail_ids": [
+        "G-ACCEPTANCE-CRITERIA"
+      ],
+      "priority": 25,
+      "weight": 1.8,
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    },
+    {
+      "id": "S1:generic_intent_align",
+      "strategy": "S1",
+      "intent": "General fallback",
+      "pain_tag": "Vague Request",
+      "pattern_regex": "",
+      "condition": "local rule activation",
+      "trigger_terms": {},
+      "expansion_terms": {},
+      "template_id": "T-S1-GENERIC",
+      "fallback_entry_ids": [
+        "pstack:principle:attack-the-premise",
+        "pstack:principle:foundational-thinking"
+      ],
+      "guardrail_ids": [
+        "G-ACCEPTANCE-CRITERIA"
+      ],
+      "priority": 99,
+      "weight": 1.0,
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    },
+    {
+      "id": "S2:perceived_latency",
+      "strategy": "S2",
+      "intent": "Perceived performance",
+      "pain_tag": "Perceived Latency",
+      "pattern_regex": "",
+      "trigger_terms": {
+        "lag": 2.5,
+        "slow": 2.5,
+        "loading": 2.5,
+        "spinner": 2.5,
+        "janky": 2.5,
+        "stutter": 2.5,
+        "smooth": 2.5,
+        "responsive": 2.5
+      },
+      "expansion_terms": {
+        "lag": [
+          "first interactive time",
+          "skeleton state",
+          "optimistic UI"
+        ]
+      },
+      "template_id": "T-S2-TERMS",
+      "fallback_entry_ids": [
+        "pstack:skill:reframe",
+        "pstack:principle:prove-it-works"
+      ],
+      "guardrail_ids": [
+        "G-REAL-ARTIFACT"
+      ],
+      "priority": 40,
+      "weight": 2.8,
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    },
+    {
+      "id": "S2:visual_hierarchy",
+      "strategy": "S2",
+      "intent": "Missing visual vocabulary",
+      "pain_tag": "Visual Clutter",
+      "pattern_regex": "",
+      "trigger_terms": {
+        "cluttered": 2.5,
+        "no focus": 2.5,
+        "hard to read": 2.5,
+        "cramped": 2.5,
+        "too crowded": 2.5,
+        "unbalanced": 2.5
+      },
+      "expansion_terms": {},
+      "template_id": "T-S2-TERMS",
+      "fallback_entry_ids": [
+        "pstack:skill:reframe",
+        "pstack:principle:minimize-reader-load"
+      ],
+      "guardrail_ids": [
+        "G-ACTUAL-SIZE"
+      ],
+      "priority": 41,
+      "weight": 2.4,
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    },
+    {
+      "id": "S2:reliability_terms",
+      "strategy": "S2",
+      "intent": "Missing reliability vocabulary",
+      "pain_tag": "Reliability",
+      "pattern_regex": "",
+      "trigger_terms": {
+        "keeps failing": 2.5,
+        "crashes": 2.5,
+        "flaky": 2.5,
+        "unstable": 2.5,
+        "breaks again": 2.5
+      },
+      "expansion_terms": {},
+      "template_id": "T-S2-TERMS",
+      "fallback_entry_ids": [
+        "pstack:skill:reframe",
+        "pstack:principle:make-operations-idempotent"
+      ],
+      "guardrail_ids": [
+        "G-PROPERTY-TEST"
+      ],
+      "priority": 42,
+      "weight": 2.6,
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    },
+    {
+      "id": "S2:copy_voice",
+      "strategy": "S2",
+      "intent": "Missing copywriting vocabulary",
+      "pain_tag": "Copy Voice",
+      "pattern_regex": "",
+      "trigger_terms": {
+        "clunky copy": 2.5,
+        "sounds like ai": 2.5,
+        "too formal": 2.5,
+        "not conversational": 2.5,
+        "tone": 2.5
+      },
+      "expansion_terms": {},
+      "template_id": "T-S2-TERMS",
+      "fallback_entry_ids": [
+        "pstack:skill:reframe"
+      ],
+      "guardrail_ids": [
+        "G-ACCEPTANCE-CRITERIA"
+      ],
+      "priority": 43,
+      "weight": 2.5,
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    },
+    {
+      "id": "S3:short_wish_expand",
+      "strategy": "S3",
+      "intent": "Single-sentence wish",
+      "pain_tag": "Vague Request",
+      "pattern_regex": "",
+      "condition": "local rule activation",
+      "secondary_eligible": false,
+      "trigger_terms": {},
+      "expansion_terms": {},
+      "template_id": "T-S3-DEEPEN",
+      "fallback_entry_ids": [
+        "pstack:skill:sharpen",
+        "pstack:principle:outcome-oriented-execution"
+      ],
+      "guardrail_ids": [
+        "G-ACCEPTANCE-CRITERIA",
+        "G-REAL-ARTIFACT"
+      ],
+      "priority": 50,
+      "weight": 2.0,
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    },
+    {
+      "id": "S3:subtract_before_add",
+      "strategy": "S3",
+      "intent": "Feature stacking",
+      "pain_tag": "Feature Addition",
+      "pattern_regex": "",
+      "trigger_terms": {
+        "add a": 2.5,
+        "add some": 2.5,
+        "make it richer": 2.5,
+        "more features": 2.5,
+        "add more": 2.5,
+        "pile on": 2.5
+      },
+      "expansion_terms": {
+        "add some": [
+          "prune unused modules",
+          "keep the core path"
+        ]
+      },
+      "template_id": "T-S3-SUBTRACT",
+      "fallback_entry_ids": [
+        "pstack:principle:subtract-before-you-add",
+        "pstack:principle:experience-first"
+      ],
+      "guardrail_ids": [
+        "G-PRUNE-FIRST",
+        "G-ACTUAL-SIZE"
+      ],
+      "priority": 51,
+      "weight": 2.4,
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    },
+    {
+      "id": "S3:copy_reference",
+      "strategy": "S3",
+      "intent": "Copying a reference",
+      "pain_tag": "Copying",
+      "pattern_regex": "",
+      "trigger_terms": {
+        "copy": 2.5,
+        "clone": 2.5,
+        "mimic": 2.5,
+        "just like": 2.5
+      },
+      "expansion_terms": {},
+      "template_id": "T-S3-FIRSTPRINCIPLES",
+      "fallback_entry_ids": [
+        "pstack:principle:redesign-from-first-principles",
+        "pstack:principle:foundational-thinking"
+      ],
+      "guardrail_ids": [
+        "G-ACCEPTANCE-CRITERIA"
+      ],
+      "priority": 52,
+      "weight": 2.3,
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    },
+    {
+      "id": "S3:design_space",
+      "strategy": "S3",
+      "intent": "Asking for a better design",
+      "pain_tag": "Design Space",
+      "pattern_regex": "",
+      "trigger_terms": {
+        "better approach": 2.5,
+        "different angle": 2.5,
+        "alternative": 2.5,
+        "how should we design": 2.5
+      },
+      "expansion_terms": {},
+      "template_id": "T-S3-DESIGNSPACE",
+      "fallback_entry_ids": [
+        "pstack:principle:exhaust-the-design-space",
+        "pstack:principle:experience-first"
+      ],
+      "guardrail_ids": [
+        "G-ACTUAL-SIZE"
+      ],
+      "priority": 53,
+      "weight": 2.2,
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    },
+    {
+      "id": "S4:delusional_bug_recurrence",
+      "strategy": "S4",
+      "intent": "Preventing recurring failures",
+      "pain_tag": "Recurrence Prevention",
+      "pattern_regex": "",
+      "trigger_terms": {
+        "never again": 2.5,
+        "stop recurring": 2.5,
+        "root it out": 2.5,
+        "prevent recurrence": 2.5
+      },
+      "expansion_terms": {},
+      "template_id": "T-S4-DELUSIONAL",
+      "fallback_entry_ids": [
+        "pstack:principle:encode-lessons-in-structure",
+        "pstack:principle:prove-it-works"
+      ],
+      "guardrail_ids": [
+        "G-PROPERTY-TEST",
+        "G-REAL-ARTIFACT"
+      ],
+      "priority": 60,
+      "weight": 3.2,
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    },
+    {
+      "id": "S4:delusional_one_shot",
+      "strategy": "S4",
+      "intent": "One-shot fix expectation",
+      "pain_tag": "Recurrence Prevention",
+      "pattern_regex": "",
+      "trigger_terms": {
+        "once and for all": 2.5,
+        "completely fix": 2.5,
+        "one-shot": 2.5,
+        "permanent": 2.5
+      },
+      "expansion_terms": {},
+      "template_id": "T-S4-DELUSIONAL",
+      "fallback_entry_ids": [
+        "pstack:principle:foundational-thinking",
+        "pstack:principle:prove-it-works"
+      ],
+      "guardrail_ids": [
+        "G-REAL-ARTIFACT",
+        "G-ACCEPTANCE-CRITERIA"
+      ],
+      "priority": 61,
+      "weight": 2.8,
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    },
+    {
+      "id": "S4:build_the_lever",
+      "strategy": "S4",
+      "intent": "Repeated manual work",
+      "pain_tag": "Manual Repeat",
+      "pattern_regex": "",
+      "trigger_terms": {
+        "manually every time": 2.5,
+        "automate": 2.5,
+        "stop repeating": 2.5,
+        "turn it into a check": 2.5,
+        "make it repeatable": 2.5
+      },
+      "expansion_terms": {},
+      "template_id": "T-S4-LEVER",
+      "fallback_entry_ids": [
+        "pstack:principle:build-the-lever",
+        "pstack:principle:encode-lessons-in-structure"
+      ],
+      "guardrail_ids": [
+        "G-REAL-ARTIFACT"
+      ],
+      "priority": 62,
+      "weight": 2.6,
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    },
+    {
+      "id": "S5:fix_root_causes",
+      "strategy": "S5",
+      "intent": "Failure symptoms",
+      "pain_tag": "Symptom",
+      "pattern_regex": "",
+      "trigger_terms": {
+        "error": 2.5,
+        "fails": 2.5,
+        "crash": 2.5,
+        "exception": 2.5,
+        "blank screen": 2.5,
+        "404": 2.5,
+        "500": 2.5
+      },
+      "expansion_terms": {},
+      "template_id": "T-S5-ROOTCAUSE",
+      "fallback_entry_ids": [
+        "pstack:principle:fix-root-causes",
+        "pstack:principle:prove-it-works"
+      ],
+      "guardrail_ids": [
+        "G-REPRO-BEFORE-FIX",
+        "G-REAL-ARTIFACT"
+      ],
+      "priority": 70,
+      "weight": 3.0,
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    },
+    {
+      "id": "S5:repeated_failure",
+      "strategy": "S5",
+      "intent": "Repeated fix failures",
+      "pain_tag": "Repeated Failure",
+      "pattern_regex": "",
+      "trigger_terms": {
+        "still broken after": 2.5,
+        "came back after": 2.5,
+        "tried many times": 2.5
+      },
+      "expansion_terms": {},
+      "template_id": "T-S5-ROOTCAUSE",
+      "fallback_entry_ids": [
+        "pstack:principle:attack-the-premise",
+        "pstack:principle:fix-root-causes"
+      ],
+      "guardrail_ids": [
+        "G-REPRO-BEFORE-FIX"
+      ],
+      "priority": 71,
+      "weight": 3.2,
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    },
+    {
+      "id": "S5:prove_it_works",
+      "strategy": "S5",
+      "intent": "Claiming success without proof",
+      "pain_tag": "Unverified Claim",
+      "pattern_regex": "",
+      "trigger_terms": {
+        "should be fine": 2.5,
+        "looks fixed": 2.5,
+        "i think": 2.5,
+        "it compiled": 2.5,
+        "seems to work": 2.5
+      },
+      "expansion_terms": {},
+      "template_id": "T-S5-PROVE",
+      "fallback_entry_ids": [
+        "pstack:principle:prove-it-works",
+        "pstack:principle:test-behavior-not-implementation"
+      ],
+      "guardrail_ids": [
+        "G-REAL-ARTIFACT"
+      ],
+      "priority": 72,
+      "weight": 2.8,
+      "status": "active",
+      "version": 1,
+      "created_at": "2026-12-26T00:00:00Z",
+      "updated_at": "2026-12-26T00:00:00Z",
+      "deleted_at": null
+    }
+  ]
+}

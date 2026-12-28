@@ -1,0 +1,13 @@
+{
+  "schema_version": "1.0-en",
+  "language": "en",
+  "entry_count": 302,
+  "expected_entry_count": 302,
+  "sha256": "c2d9ce3ee13d30b8654901151e583253078a774af63c076f46b6f5aa2213f91b",
+  "database": "corpus.sqlite",
+  "search": "SQLite FTS5 BM25 over English word tokens, prefixes and adjacent-word bigrams",
+  "citation_policy": "Short verbatim English quote, title, first-hand source link and an editor's note that is explicitly not an original quote; no full-text copies.",
+  "attribution": "Unofficial community distillation inspired by public posts, talks and MIT-licensed repositories by Lauren Tan (@poteto), cross-referenced with poteto.fyi; not affiliated with or endorsed by Lauren Tan, SpaceX SI, xAI or Cursor.",
+  "license": "MIT License, Copyright (c) 2026 DeaglePC; source entries retain their declared licenses and attribution.",
+  "generated_at": "2026-12-27T16:09:08.662452+00:00"
+}
