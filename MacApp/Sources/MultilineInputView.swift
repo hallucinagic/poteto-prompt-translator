@@ -43,9 +43,16 @@ struct MultilineInputView: NSViewRepresentable {
     let onSubmit: () -> Void
     let inkColor: NSColor
     var placeholder: String = ""
+    /// Monotonic token from AppState: reliably selects all even on rapid repeated clicks or view rebuilds.
+    var selectAllToken: Int = 0
 
     private static let minHeight: CGFloat = 40
     private static let maxHeight: CGFloat = 220
+
+    /// Caret position after continuous voice updates (voice only; manual keyboard editing keeps its caret).
+    static func caretAtEndRange(for text: String) -> NSRange {
+        NSRange(location: text.utf16.count, length: 0)
+    }
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView(frame: .zero)
@@ -89,6 +96,21 @@ struct MultilineInputView: NSViewRepresentable {
             guard let tv, let win = tv.window else { return }
             win.makeFirstResponder(tv)
         }
+        context.coordinator.selectAllObserver = NotificationCenter.default.addObserver(
+            forName: .potetoSelectAllInput, object: nil, queue: .main
+        ) { [weak coord = context.coordinator] _ in
+            coord?.performSelectAll()
+        }
+        context.coordinator.voiceCaretObserver = NotificationCenter.default.addObserver(
+            forName: .potetoVoiceCaretToEnd, object: nil, queue: .main
+        ) { [weak tv, weak coord = context.coordinator] _ in
+            // Wait until SwiftUI writes the latest text back before moving the caret to the end.
+            DispatchQueue.main.async {
+                guard let tv, let coord else { return }
+                tv.selectedRange = MultilineInputView.caretAtEndRange(for: tv.string)
+                coord.scrollToBottom()
+            }
+        }
         return scroll
     }
 
@@ -114,6 +136,10 @@ struct MultilineInputView: NSViewRepresentable {
         coord.updateHeight()
         // Recheck height after layout settles for one-shot long text injection.
         DispatchQueue.main.async { [weak coord] in coord?.updateHeight() }
+        if selectAllToken != coord.lastSelectAllToken {
+            coord.lastSelectAllToken = selectAllToken
+            coord.performSelectAll()
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -125,6 +151,9 @@ struct MultilineInputView: NSViewRepresentable {
         var onSubmit: (() -> Void)?
         var inkColor: NSColor = .white
         var observer: NSObjectProtocol?
+        var selectAllObserver: NSObjectProtocol?
+        var voiceCaretObserver: NSObjectProtocol?
+        var lastSelectAllToken = 0
         var isUpdating = false
         private var heightConstraint: NSLayoutConstraint?
 
@@ -132,6 +161,8 @@ struct MultilineInputView: NSViewRepresentable {
 
         deinit {
             if let observer { NotificationCenter.default.removeObserver(observer) }
+            if let selectAllObserver { NotificationCenter.default.removeObserver(selectAllObserver) }
+            if let voiceCaretObserver { NotificationCenter.default.removeObserver(voiceCaretObserver) }
         }
 
         func textDidChange(_ notification: Notification) {
@@ -172,6 +203,18 @@ struct MultilineInputView: NSViewRepresentable {
                 tv.frame = NSRect(x: 0, y: 0, width: width, height: max(h, content))
             }
             scroll.needsLayout = true
+        }
+
+        func performSelectAll() {
+            guard let tv = textView else { return }
+            if let win = tv.window { win.makeFirstResponder(tv) }
+            tv.selectAll(nil)
+            // Second pass after view rebuild / text write-back so rapid clicks stay reliable.
+            DispatchQueue.main.async { [weak tv] in
+                guard let tv, let win = tv.window else { return }
+                win.makeFirstResponder(tv)
+                tv.selectAll(nil)
+            }
         }
 
         func scrollToBottom() {

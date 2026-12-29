@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import Speech
 
 enum Selftest {
     struct Case {
@@ -211,13 +212,14 @@ enum Selftest {
             _ = item.target?.perform(item.action, with: item)
         }
         let statusTitles = AppDelegate.makeStatusMenu(target: AppDelegate()).items.map { $0.title }
-        let menuOK = titles.contains("Settings") && !titles.contains(where: { $0.contains("Attribution") })
-            && statusTitles.contains("Settings") && statusTitles.contains("Open Panel (⌥Space)")
-            && statusTitles.contains("Quit")
+        let menuOK = titles == PotetoMenuSpec.mascotTitles
+            && statusTitles == PotetoMenuSpec.statusTitles
+            && !titles.contains(where: { $0.contains("Attribution") })
+            && statusTitles.first == "Show/Hide Panel (⌥Space)"
+            && statusTitles.last == PotetoMenuSpec.quit && titles.last == PotetoMenuSpec.quit
+        let expectedIDs = ["pin", "hideOnOutsideClick", "settings", "reset", "quit"]
         let uiOK = clickOK && dragOK && rightFired == 0
-            && titles.contains("Always on Top") && titles.contains("Collapse Input") && titles.contains("Close")
-            && ids == ["pin", "toggle", "close", "reset", "settings"]
-            && menuActions == ["pin", "toggle", "close", "reset", "settings"] && menuOK
+            && ids == expectedIDs && menuActions == expectedIDs && menuOK
         print("[Potato click / drag / context menu] \(uiOK ? "PASS" : "FAIL") | click=\(clickOK) dragNoToggle=\(dragOK) menu=\(titles.joined(separator: " / ")) status=\(statusTitles.joined(separator: " / "))")
         if !uiOK { failures.append("mascot_interaction") }
 
@@ -330,49 +332,80 @@ enum Selftest {
         print("[Unified input · voice merge] \(voiceOK ? "PASS" : "FAIL") | \(v2)")
         if !voiceOK { failures.append("unified_voice_merge") }
 
-        // Reference popover hover state machine: anti-misclick, handoff, bridge, click toggle.
+        // Geometry-driven reference hover: real screen rects, narrow bridge, instant dismiss, click suppression.
+        let geoHover = PanelGeometry()
+        let visHover = CGRect(x: 0, y: 25, width: 1440, height: 875)
+        let solHover = geoHover.solve(mascotTarget: NSPoint(x: 720, y: 462), visible: visHover, cardHeight: 260)
+        let btnRect = geoHover.referenceButtonScreenRect(
+            origin: solHover.contentOrigin, cardAbove: solHover.cardAbove, cardHeight: 260,
+            popoverBelow: solHover.popoverBelow, popoverShiftY: solHover.popoverShiftY,
+            height: solHover.popoverHeight, buttonWidth: 96)
+        let popRect = geoHover.popoverScreenRect(
+            origin: solHover.contentOrigin, cardAbove: solHover.cardAbove, cardHeight: 260,
+            popoverBelow: solHover.popoverBelow, popoverShiftY: solHover.popoverShiftY,
+            height: solHover.popoverHeight)
+        let btnPopAligned = abs(btnRect.minX - (solHover.contentOrigin.x + geoHover.cardLeft + 16)) < 0.01
+            && abs(popRect.minX - (solHover.contentOrigin.x + geoHover.cardLeft + 8)) < 0.01
+            && abs(popRect.width - 340) < 0.01 && btnRect.width == 96 && btnRect.height == 28
+            && (abs(popRect.minY - (btnRect.maxY + 4)) < 0.01
+                || abs(popRect.maxY - (btnRect.minY - 4)) < 0.01)
+        let defaultOpenDelayOK = RefHoverController().openDelay >= 0.12 && RefHoverController().openDelay <= 0.14
         let hover = RefHoverController()
         hover.openDelay = 999
-        hover.setButtonHover(true)
+        hover.rectProvider = { (btnRect, popRect) }
+        var pointer = NSPoint(x: btnRect.midX, y: btnRect.midY)
+        hover.pointerLocation = { pointer }
+        hover.pointerInBridge = { [weak hover] in
+            guard let rects = hover?.rectProvider?() else { return false }
+            let p = hover?.pointerLocation?() ?? NSEvent.mouseLocation
+            let bridge = rects.button.union(rects.popover).insetBy(dx: -6, dy: -6)
+            return bridge.contains(p) && !rects.button.contains(p) && !rects.popover.contains(p)
+        }
+        // Pointer already on the button when the panel first appears: syncPointer still arms openDelay.
+        hover.syncPointer()
         let refDelayOK = !hover.isOpen
         hover.evaluateOpen()
         let refOpenOK = hover.isOpen
-        let closeDelayOK = hover.closeDelay >= 0.18 && hover.closeDelay <= 0.22
+        let openDelayOK = defaultOpenDelayOK
+        let closeDelayOK = hover.closeDelay >= 0.10 && hover.closeDelay <= 0.15
         hover.setButtonHover(false)
         let refGraceOK = hover.isOpen
         hover.evaluateClose()
         let refImmediateCloseOK = !hover.isOpen
-        hover.setButtonHover(true)
-        hover.evaluateOpen()
-        hover.setButtonHover(false)
-        hover.setPopoverHover(true)
-        hover.evaluateClose()
-        let refHandoffOK = hover.isOpen
-        hover.setButtonHover(false)
-        hover.evaluateClose()
-        let refPopoverHoldOK = hover.isOpen
-        hover.setPopoverHover(false)
-        hover.evaluateClose()
-        let refPopoverCloseOK = !hover.isOpen
-        var inBridge = true
-        hover.pointerInBridge = { inBridge }
         hover.setButtonHover(true); hover.evaluateOpen()
-        hover.setButtonHover(false); hover.setPopoverHover(false); hover.evaluateClose()
-        let refBridgeOK = hover.isOpen
-        inBridge = false
-        hover.evaluateClose()
-        let refBridgeExitOK = !hover.isOpen
-        hover.pointerInBridge = nil
+        hover.setButtonHover(false)
+        hover.setPopoverHover(true); hover.evaluateClose()
+        let refHandoffOK = hover.isOpen
+        hover.setButtonHover(false); hover.evaluateClose()
+        let refPopoverHoldOK = hover.isOpen
+        hover.setPopoverHover(false); hover.evaluateClose()
+        let refPopoverCloseOK = !hover.isOpen
+        pointer = NSPoint(x: popRect.minX - 3, y: popRect.maxY + 3)
         hover.forceClose()
-        hover.clickButton()
-        let refClickOK = hover.isOpen
+        hover.setButtonHover(true); hover.evaluateOpen()
+        hover.setButtonHover(false); hover.setPopoverHover(false); hover.syncPointer()
+        let refBridgeOK = hover.isOpen
+        pointer = NSPoint(x: visHover.minX + 10, y: visHover.minY + 10)
+        hover.syncPointer()
+        let refBridgeExitOK = !hover.isOpen
+        pointer = NSPoint(x: btnRect.midX, y: btnRect.midY)
+        hover.setButtonHover(true); hover.evaluateOpen()
         hover.clickButton()
         let refClickCloseOK = !hover.isOpen
+        hover.syncPointer()
+        let refNoReopenOK = !hover.isOpen
+        pointer = NSPoint(x: visHover.minX + 10, y: visHover.minY + 10)
+        hover.syncPointer()
+        pointer = NSPoint(x: btnRect.midX, y: btnRect.midY)
+        hover.syncPointer()
+        hover.evaluateOpen()
+        let refReopenOK = hover.isOpen
         hover.forceClose()
-        let refHoverOK = refDelayOK && refOpenOK && closeDelayOK && refGraceOK && refImmediateCloseOK
-            && refHandoffOK && refPopoverHoldOK && refPopoverCloseOK
-            && refBridgeOK && refBridgeExitOK && refClickOK && refClickCloseOK
-        print("[Reference hover / handoff / dismiss] \(refHoverOK ? "PASS" : "FAIL") | delay=\(refDelayOK) open=\(refOpenOK) grace=\(String(format: "%.2f", hover.closeDelay))s handoff=\(refHandoffOK && refPopoverHoldOK) bridge=\(refBridgeOK) dismiss=\(refImmediateCloseOK && refPopoverCloseOK && refBridgeExitOK) clickToggle=\(refClickOK)")
+        let refHoverOK = btnPopAligned && refDelayOK && refOpenOK && openDelayOK && closeDelayOK
+            && refGraceOK && refImmediateCloseOK && refHandoffOK && refPopoverHoldOK
+            && refPopoverCloseOK && refBridgeOK && refBridgeExitOK
+            && refClickCloseOK && refNoReopenOK && refReopenOK
+        print("[Reference geometry hover / handoff / dismiss] \(refHoverOK ? "PASS" : "FAIL") | aligned=\(btnPopAligned) openDelay=\(String(format: "%.2f", hover.openDelay))s closeDelay=\(String(format: "%.2f", hover.closeDelay))s bridge=\(refBridgeOK) dismiss=\(refImmediateCloseOK && refPopoverCloseOK && refBridgeExitOK) clickNoReopen=\(refNoReopenOK && refReopenOK)")
         if !refHoverOK { failures.append("ref_hover_state") }
 
         // Outside-click hit test: card and IP are hits, empty desktop is not.
@@ -410,6 +443,171 @@ enum Selftest {
         }
         print("[AppIcon.icns multi-size bundled] \(iconOK ? "PASS" : "FAIL") | chunks=\(iconTypes.count) types=\(iconTypes.joined(separator: ","))")
         if !iconOK { failures.append("app_icon_missing") }
+
+        // Clear button aligns with the text area; prompt heights adapt to real content.
+        let clearAlignOK = ProgressivePanelView.clearButtonLeading
+            == ProgressivePanelView.voiceButtonWidth + ProgressivePanelView.inputRowSpacing
+            && ProgressivePanelView.clearButtonLeading == 46
+        let shortH = ProgressivePanelView.adaptiveHeight(80, max: ProgressivePanelView.optimizedPromptMaxHeight)
+        let longH = ProgressivePanelView.adaptiveHeight(900, max: ProgressivePanelView.optimizedPromptMaxHeight)
+        let shortOriginalH = ProgressivePanelView.adaptiveHeight(30, max: ProgressivePanelView.originalPromptMaxHeight)
+        let longOriginalH = ProgressivePanelView.adaptiveHeight(600, max: ProgressivePanelView.originalPromptMaxHeight)
+        let promptHeightAdaptiveOK = clearAlignOK && ProgressivePanelView.optimizedPromptMaxHeight == 420
+            && ProgressivePanelView.originalPromptMaxHeight == 140
+            && shortH == 80 && longH == 420 && shortOriginalH == 30 && longOriginalH == 140
+        print("[Clear alignment and adaptive prompt height] \(promptHeightAdaptiveOK ? "PASS" : "FAIL") | leading=\(Int(ProgressivePanelView.clearButtonLeading))pt short=\(Int(shortH)) long=\(Int(longH))")
+        if !promptHeightAdaptiveOK { failures.append("clear_alignment_and_height") }
+
+        // Concise professional placeholder and select-all / voice-caret notifications.
+        let copyOK = ProgressivePanelView.placeholderText == "Enter a prompt, press Return to optimize"
+            && Notification.Name.potetoSelectAllInput.rawValue == "poteto.selectAllInput"
+            && Notification.Name.potetoFocusInput.rawValue == "poteto.focusInput"
+            && Notification.Name.potetoVoiceCaretToEnd.rawValue == "poteto.voiceCaretToEnd"
+        print("[Placeholder and select-all / caret notifications] \(copyOK ? "PASS" : "FAIL") | placeholder=\(ProgressivePanelView.placeholderText)")
+        if !copyOK { failures.append("professional_copy_and_select_all") }
+
+        // Auto-hide input switch: outside clicks collapse only when enabled; IP click always toggles.
+        let clickState = AppState(corpus: corpus, engine: engine)
+        clickState.hideOnOutsideClick = true
+        let hideOn = !clickState.shouldIgnoreOutsideClick()
+        let blankHit = !cRect.contains(empty) && !mRect.contains(empty)
+        clickState.hideOnOutsideClick = false
+        let hideOff = clickState.shouldIgnoreOutsideClick()
+        let hideSwitchOK = hideOn && blankHit && hideOff
+        print("[Auto-hide input switch] \(hideSwitchOK ? "PASS" : "FAIL") | on=\(hideOn && !hideOff) blankHit=\(blankHit)")
+        if !hideSwitchOK { failures.append("hide_on_outside_click_switch") }
+
+        // Voice: system may revise the current segment, but earlier typed text and segments stay untouched.
+        func applyVoicePartial(_ text: String, into current: inout String, pending: inout String) {
+            let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let base = AppState.voiceTextByReplacingPending("", in: current, pending: pending)
+            pending = t.isEmpty ? "" : AppState.voiceAppendJoiner(for: base) + t
+            current = base + pending
+        }
+        func applyVoiceFinal(_ text: String, into current: inout String, pending: inout String) {
+            current = AppState.voiceTextByReplacingPending(text, in: current, pending: pending)
+            pending = ""
+        }
+        var shown = "Already typed"
+        var pending = ""
+        applyVoicePartial("I want", into: &shown, pending: &pending)
+        applyVoicePartial("I want to make", into: &shown, pending: &pending)
+        applyVoicePartial("I want to design", into: &shown, pending: &pending)
+        applyVoiceFinal("I want to build an app", into: &shown, pending: &pending)
+        let firstSessionOK = shown == "Already typed I want to build an app"
+            && shown.hasPrefix("Already typed") && !shown.contains("I want to design")
+        applyVoicePartial("a second", into: &shown, pending: &pending)
+        applyVoiceFinal("a second segment", into: &shown, pending: &pending)
+        let caret = MultilineInputView.caretAtEndRange(for: shown)
+        let voiceRevisionOK = firstSessionOK
+            && shown == "Already typed I want to build an app a second segment"
+            && caret.location == shown.utf16.count && caret.length == 0
+        print("[Voice allows revision · preserves existing text] \(voiceRevisionOK ? "PASS" : "FAIL") | text=\(shown) caret=\(caret.location)")
+        if !voiceRevisionOK { failures.append("voice_revision_scoped_to_current_segment") }
+
+        // Pause finalizes a segment and adds ", "; manual/submit/hide do not; Return removes the auto comma.
+        func simulateVoiceSegment(_ state: AppState, partial: String, final: String, reason: VoiceInput.StopReason) {
+            let v = VoiceInput()
+            v.onPartialHandler = { t in state.showVoicePartial(t) }
+            v.onFinalHandler = { t, r in state.commitVoiceFinal(t, reason: r) }
+            v.isRecording = true
+            if !partial.isEmpty { v.onPartialHandler?(partial) }
+            v.onFinalHandler?(final, reason)
+            _ = v.commitFinalSegment(final)
+            v.stop(reason: reason)
+        }
+        let commaState = AppState(corpus: corpus, engine: engine)
+        simulateVoiceSegment(commaState, partial: "first", final: "first requirement", reason: .pause)
+        let firstCommaOK = commaState.input == "first requirement, "
+        simulateVoiceSegment(commaState, partial: "second", final: "second requirement", reason: .pause)
+        let secondCommaOK = commaState.input == "first requirement, second requirement, "
+        let shownAfterTwo = commaState.input
+        commaState.translate()
+        let submitNoCommaOK = commaState.result?.input == "first requirement, second requirement"
+        let punctState = AppState(corpus: corpus, engine: engine)
+        simulateVoiceSegment(punctState, partial: "", final: "Already punctuated.", reason: .pause)
+        let noDoublePunctOK = punctState.input == "Already punctuated."
+        let hideState = AppState(corpus: corpus, engine: engine)
+        hideState.voice.isRecording = true
+        hideState.isCollapsed = true
+        let hideNoCommaOK = !hideState.input.hasSuffix(AppState.voicePauseCommaMark)
+        let reasonState = VoiceInput()
+        var observedReason: VoiceInput.StopReason?
+        var observedTail = ""
+        reasonState.onFinalHandler = { t, r in observedTail = t; observedReason = r }
+        reasonState.isRecording = true
+        reasonState.sessionPartial = "paused segment"
+        reasonState.stop(reason: .pause)
+        let stopReasonOK = observedReason == .pause && observedTail == "paused segment"
+        let pauseCommaOK = firstCommaOK && secondCommaOK && submitNoCommaOK
+            && noDoublePunctOK && hideNoCommaOK && stopReasonOK
+        print("[Voice pause comma and auto-stop] \(pauseCommaOK ? "PASS" : "FAIL") | shown=\(shownAfterTwo) submit=\(commaState.result?.input ?? "") noDoublePunct=\(noDoublePunctOK) hideNoComma=\(hideNoCommaOK) reason=\(stopReasonOK)")
+        if !pauseCommaOK { failures.append("voice_pause_comma") }
+
+        // On-device en-US assets may be missing; fall back to Apple cloud recognition instead of failing.
+        let fallbackOK = VoiceInput.shouldUseOnDeviceRecognition(preferOnDevice: true, supportsOnDevice: true)
+            && !VoiceInput.shouldUseOnDeviceRecognition(preferOnDevice: true, supportsOnDevice: false)
+            && !VoiceInput.shouldUseOnDeviceRecognition(preferOnDevice: false, supportsOnDevice: true)
+            && !VoiceInput.shouldUseOnDeviceRecognition(preferOnDevice: false, supportsOnDevice: false)
+        let enUSOnDevice = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))?.supportsOnDeviceRecognition ?? false
+        print("[Voice on-device fallback] \(fallbackOK ? "PASS" : "FAIL") | en-US on-device assets=\(enUSOnDevice) autoFallback=\(!enUSOnDevice)")
+        if !fallbackOK { failures.append("voice_on_device_fallback") }
+
+        // Rapid "Ask another..." clicks: monotonic token drives reliable select-all.
+        let rapidState = AppState(corpus: corpus, engine: engine)
+        let token0 = rapidState.selectAllToken
+        for _ in 0..<5 { rapidState.backToInput() }
+        let rapidSelectOK = rapidState.selectAllToken == token0 + 5
+            && !rapidState.isCollapsed && rapidState.result == nil
+            && rapidState.shouldIgnoreOutsideClick()
+        print("[Rapid Ask another select-all token] \(rapidSelectOK ? "PASS" : "FAIL") | token=\(rapidState.selectAllToken)")
+        if !rapidSelectOK { failures.append("rapid_back_to_input_select_all") }
+
+        // Cold launch auto-show: production shows the panel at bottom right on every launch;
+        // the build-fingerprint marker is kept for compatibility and migration checks.
+        let suite = "poteto.selftest.firstLaunch.\(UUID().uuidString)"
+        let freshSuite = "poteto.selftest.firstLaunch.\(UUID().uuidString)"
+        if let fd = UserDefaults(suiteName: suite), let fFresh = UserDefaults(suiteName: freshSuite) {
+            fd.set(true, forKey: "poteto.didShowPanelOnFirstLaunch")
+            fd.set(true, forKey: "poteto.didShowPanelOnFirstLaunch.v2")
+            fd.set(true, forKey: "poteto.didShowPanelOnFirstLaunch.v3")
+            let firstOK = AppDelegate.shouldAutoShowPanelOnFirstLaunch(defaults: fd, isPreview: false, buildID: "build-A")
+            let secondOK = !AppDelegate.shouldAutoShowPanelOnFirstLaunch(defaults: fd, isPreview: false, buildID: "build-A")
+            let reinstallOK = AppDelegate.shouldAutoShowPanelOnFirstLaunch(defaults: fd, isPreview: false, buildID: "build-B")
+            let secondReinstallOK = !AppDelegate.shouldAutoShowPanelOnFirstLaunch(defaults: fd, isPreview: false, buildID: "build-B")
+            let previewOK = !AppDelegate.shouldAutoShowPanelOnFirstLaunch(defaults: fFresh, isPreview: true, buildID: "build-C")
+            let previewNotConsumedOK = AppDelegate.shouldAutoShowPanelOnFirstLaunch(defaults: fFresh, isPreview: false, buildID: "build-C")
+            let buildIDOK = AppDelegate.currentBuildID().count == 64
+            let gFirst = PanelGeometry()
+            let visFirst = CGRect(x: 0, y: 25, width: 1440, height: 875)
+            let brTarget = NSPoint(x: visFirst.maxX - gFirst.mascotSize.width / 2 - 12,
+                                   y: visFirst.minY + gFirst.mascotSize.height / 2 + 12)
+            let brSol = gFirst.solve(mascotTarget: brTarget, visible: visFirst, cardHeight: 260)
+            let brRect = gFirst.mascotScreenRect(origin: brSol.contentOrigin,
+                                                 cardAbove: brSol.cardAbove, align: brSol.mascotAlign)
+            let bottomRightOK = brSol.cardAbove && brSol.mascotAlign == .trailing
+                && abs(brRect.maxX - (visFirst.maxX - 12)) <= gFirst.mascotSize.width / 2 + 1
+                && brRect.minY >= visFirst.minY - 0.01
+            let firstLaunchOK = firstOK && secondOK && reinstallOK && secondReinstallOK
+                && previewOK && previewNotConsumedOK && buildIDOK && bottomRightOK
+                && fd.bool(forKey: AppDelegate.firstLaunchDefaultsKey)
+            print("[First launch auto-show · build fingerprint · bottom right] \(firstLaunchOK ? "PASS" : "FAIL") | new=\(firstOK) restart=\(!secondOK) reinstall=\(reinstallOK) previewFree=\(previewOK && previewNotConsumedOK) fingerprint=\(buildIDOK) bottomRight=\(bottomRightOK)")
+            if !firstLaunchOK { failures.append("first_launch_auto_show") }
+        }
+        UserDefaults.standard.removePersistentDomain(forName: suite)
+        UserDefaults.standard.removePersistentDomain(forName: freshSuite)
+
+        // Constraint / invariant requests must be turned into verifiable conditions and per-scenario checks.
+        let constraintInput = "During voice input, ensure that already recognized and displayed text is never automatically deleted or overwritten, including continued dictation, pauses, recognition corrections, and system re-recognition, while preserving the original intent and existing functionality."
+        let constraintOut = engine.translate(constraintInput)
+        let constraintOK = constraintOut.output != constraintInput
+            && constraintOut.output.count > constraintInput.count + 100
+            && constraintOut.output.contains("continued dictation")
+            && constraintOut.output.contains("hard acceptance condition")
+            && isCoherentBody(constraintOut.output)
+            && citationsReal(constraintOut.citations)
+        print("[Constraint single-intent · substantive enhancement] \(constraintOK ? "PASS" : "FAIL") | length=\(constraintInput.count)→\(constraintOut.output.count) citations=\(constraintOut.citations.count)")
+        if !constraintOK { failures.append("constraint_substantive_enhancement") }
 
         let ok = failures.isEmpty
         print(ok ? "=== SELFTEST ALL PASS ===" : "=== SELFTEST FAILED: \(failures.joined(separator: ", ")) ===")

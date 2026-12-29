@@ -1,9 +1,8 @@
 import SwiftUI
 import AppKit
 
-// Native mouse hit area for the potato IP:
-// Left click toggles the input card; dragging only moves the window and never opens/closes the card;
-// right click opens a native context menu.
+// Native mouse hot zone for the potato IP:
+// Left-click toggles the input box; dragging moves the window only and never toggles the input; right-click shows the native menu.
 final class MascotClickView: NSView, NSMenuDelegate {
     var onLeftClick: (() -> Void)?
     var onDrag: ((CGFloat, CGFloat) -> Void)?
@@ -11,15 +10,15 @@ final class MascotClickView: NSView, NSMenuDelegate {
     var onMenuAction: ((String) -> Void)?
     var onMenuClose: (() -> Void)?
     private var popupMenu: NSMenu?
-    var menuItemTitles: (collapsed: String, close: String, pin: String) = ("Collapse Input", "Close", "Always on Top")
     var isPinned = false
+    var hideOnOutsideClick = true
 
-    // Handle dragging in this view so window background dragging never conflicts with click detection.
+    // Handle dragging here so window-background dragging never conflicts with the click toggle
     override var mouseDownCanMoveWindow: Bool { false }
     override func hitTest(_ point: NSPoint) -> NSView? { self }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    // Injectable pointer reader: real mouse position in production, deterministic coordinates in selftest.
+    // Injectable pointer reader: real mouse location in production, simulated coordinates in selftest
     var pointerLocation: () -> NSPoint = { NSEvent.mouseLocation }
     private var downScreenPoint: NSPoint?
     private var lastScreenPoint: NSPoint?
@@ -62,42 +61,58 @@ final class MascotClickView: NSView, NSMenuDelegate {
         m.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
     }
 
+    /// Matches the menu bar menu, plus "Reset and Clear"; Settings and Quit show ⌘, / ⌘Q:
+    /// Always on Top / Auto-hide Input / Settings / separator / Reset and Clear / Quit
     func makeContextMenu() -> NSMenu {
         let m = NSMenu()
         m.delegate = self
-        let t = menuItemTitles
-        let pin = NSMenuItem(title: t.pin, action: #selector(menuAction(_:)), keyEquivalent: "")
+        let pin = NSMenuItem(title: PotetoMenuSpec.pin, action: #selector(menuAction(_:)), keyEquivalent: "")
         pin.identifier = NSUserInterfaceItemIdentifier("pin")
-        pin.state = isPinned ? .on : .off
         pin.target = self
         m.addItem(pin)
-        let toggle = NSMenuItem(title: t.collapsed, action: #selector(menuAction(_:)), keyEquivalent: "")
-        toggle.identifier = NSUserInterfaceItemIdentifier("toggle")
-        toggle.target = self
-        m.addItem(toggle)
+        let hide = NSMenuItem(title: PotetoMenuSpec.autoHide, action: #selector(menuAction(_:)), keyEquivalent: "")
+        hide.identifier = NSUserInterfaceItemIdentifier("hideOnOutsideClick")
+        hide.target = self
+        m.addItem(hide)
+        let settings = NSMenuItem(title: PotetoMenuSpec.settings, action: #selector(menuAction(_:)), keyEquivalent: ",")
+        settings.identifier = NSUserInterfaceItemIdentifier("settings")
+        settings.target = self
+        m.addItem(settings)
         m.addItem(NSMenuItem.separator())
-        for (title, id) in [(t.close, "close"), ("Reset Layout", "reset"), ("Settings", "settings")] {
-            let item = NSMenuItem(title: title, action: #selector(menuAction(_:)), keyEquivalent: "")
-            item.identifier = NSUserInterfaceItemIdentifier(id)
-            item.target = self
-            m.addItem(item)
-        }
+        let reset = NSMenuItem(title: PotetoMenuSpec.reset, action: #selector(menuAction(_:)), keyEquivalent: "")
+        reset.identifier = NSUserInterfaceItemIdentifier("reset")
+        reset.target = self
+        m.addItem(reset)
+        let quit = NSMenuItem(title: PotetoMenuSpec.quit, action: #selector(menuAction(_:)), keyEquivalent: "q")
+        quit.identifier = NSUserInterfaceItemIdentifier("quit")
+        quit.target = self
+        m.addItem(quit)
+        refreshMenuStates(m)
         return m
+    }
+
+    private func refreshMenuStates(_ menu: NSMenu) {
+        menu.items.first(where: { $0.identifier?.rawValue == "pin" })?.state = isPinned ? .on : .off
+        menu.items.first(where: { $0.identifier?.rawValue == "hideOnOutsideClick" })?.state =
+            hideOnOutsideClick ? .on : .off
     }
 
     @objc private func menuAction(_ sender: NSMenuItem) {
         onMenuAction?(sender.identifier?.rawValue ?? "")
     }
 
+    func menuWillOpen(_ menu: NSMenu) { refreshMenuStates(menu) }
+
     func menuDidClose(_ menu: NSMenu) {
+        refreshMenuStates(menu)
         onMenuClose?()
         self.popupMenu = nil
     }
 }
 
 private struct MascotClickArea: NSViewRepresentable {
-    let menuItemTitles: (String, String, String)
     let isPinned: Bool
+    let hideOnOutsideClick: Bool
     let onLeftClick: () -> Void
     let onDrag: (CGFloat, CGFloat) -> Void
     let onRightClick: () -> Void
@@ -110,8 +125,8 @@ private struct MascotClickArea: NSViewRepresentable {
         return v
     }
     func updateNSView(_ v: MascotClickView, context: Context) {
-        v.menuItemTitles = menuItemTitles
         v.isPinned = isPinned
+        v.hideOnOutsideClick = hideOnOutsideClick
         v.onLeftClick = onLeftClick
         v.onDrag = onDrag
         v.onRightClick = onRightClick
@@ -133,8 +148,8 @@ private final class EscapeMonitor: ObservableObject {
     deinit { if let m = monitor { NSEvent.removeMonitor(m) } }
 }
 
-/// Reliable mouse tracking on a non-activating NSPanel using AppKit NSTrackingArea,
-/// since SwiftUI .onHover may not fire while the panel is inactive.
+/// Reliable mouse tracking on a non-activating panel using an AppKit NSTrackingArea,
+/// instead of SwiftUI .onHover (which may not fire while the NSPanel is inactive).
 final class RefHoverTrackView: NSView {
     var onEnter: (() -> Void)?
     var onExit: (() -> Void)?
@@ -180,29 +195,98 @@ struct RefHoverArea: NSViewRepresentable {
     }
 }
 
-/// Reference popover hover state machine:
-/// - Hovering the reference button requires openDelay before expanding (anti-misclick); clicking opens immediately.
-/// - Leaving the button gets a short closeDelay grace period so the button-to-popover handoff never closes it early.
-/// - Pointer inside the popover or the 4pt bridge keeps it open; leaving closes it within ~0.2s.
+/// Geometry-driven reference popover hover state machine:
+/// - Uses real screen rects + NSEvent.mouseLocation, avoiding flaky entered/exited events on inactive panels;
+/// - Hovering the reference button for openDelay opens it (anti-misclick yet responsive); clicking toggles immediately;
+/// - Stays open while the pointer is in the popover or the 6pt narrow bridge between button and popover;
+/// - Closes immediately once the pointer leaves the button, popover and bridge, with no lingering grace period;
+/// - After click-to-close, suppresses auto-reopen until the pointer leaves the button.
 final class RefHoverController: ObservableObject {
     @Published private(set) var isOpen = false
-    var openDelay: TimeInterval = 0.28
-    var closeDelay: TimeInterval = 0.20
-    /// Whether the pointer is inside the popover screen rect or the 4pt bridge between button and popover.
+    var openDelay: TimeInterval = 0.13
+    var closeDelay: TimeInterval = 0.12
+    /// Real on-screen rects of the button and popover, injected by ProgressivePanelView
+    var rectProvider: (() -> (button: CGRect, popover: CGRect))?
+    /// Whether the pointer is only in the narrow bridge between button and popover (not inside either)
     var pointerInBridge: (() -> Bool)?
+    /// Pointer coordinate source, defaults to NSEvent.mouseLocation; selftest can inject coordinates
+    var pointerLocation: (() -> NSPoint)?
     private var buttonHover = false
     private var popoverHover = false
+    private var suppressOpenUntilLeaveButton = false
     private var openWork: DispatchWorkItem?
     private var closeWork: DispatchWorkItem?
+    private var monitors: [Any] = []
+    private var pollTimer: Timer?
     private weak var state: AppState?
 
     func bind(_ state: AppState) { self.state = state }
+
+    /// Starts on onAppear: global + local mouseMoved monitors plus a 60ms poll for a pointer already on the button at first show
+    func startPointerTracking() {
+        stopPointerTracking()
+        let g = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { [weak self] _ in
+            DispatchQueue.main.async { self?.syncPointer() }
+        }
+        let l = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { [weak self] event in
+            DispatchQueue.main.async { self?.syncPointer() }
+            return event
+        }
+        monitors = [g, l].compactMap { $0 }
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.06, repeats: true) { [weak self] _ in
+            self?.syncPointer()
+        }
+        DispatchQueue.main.async { [weak self] in self?.syncPointer() }
+    }
+
+    func stopPointerTracking() {
+        for m in monitors { NSEvent.removeMonitor(m) }
+        monitors.removeAll()
+        pollTimer?.invalidate()
+        pollTimer = nil
+    }
+
+    /// Geometry-driven core: resolves the pointer against the button/popover/bridge rects and syncs state
+    func syncPointer() {
+        guard let rects = rectProvider?() else { return }
+        let p = pointerLocation?() ?? NSEvent.mouseLocation
+        let inButton = rects.button.contains(p)
+        let inPopover = rects.popover.contains(p)
+        let bridge = rects.button.union(rects.popover).insetBy(dx: -6, dy: -6)
+        let inBridge = !inButton && !inPopover && bridge.contains(p)
+
+        if inButton {
+            if suppressOpenUntilLeaveButton {
+                buttonHover = true
+                return
+            }
+            if !buttonHover { setButtonHover(true) }
+        } else {
+            suppressOpenUntilLeaveButton = false
+            if buttonHover { setButtonHover(false) }
+        }
+        if inPopover {
+            if !popoverHover { setPopoverHover(true) }
+        } else if popoverHover {
+            setPopoverHover(false)
+        }
+        if !inButton && !inPopover && !inBridge {
+            openWork?.cancel()
+            closeWork?.cancel()
+            buttonHover = false
+            popoverHover = false
+            setIsOpen(false)
+        } else if inBridge {
+            closeWork?.cancel()
+        }
+    }
 
     func setButtonHover(_ on: Bool) {
         buttonHover = on
         openWork?.cancel()
         if on {
             closeWork?.cancel()
+            guard !suppressOpenUntilLeaveButton else { return }
             let work = DispatchWorkItem { [weak self] in self?.evaluateOpen() }
             openWork = work
             DispatchQueue.main.asyncAfter(deadline: .now() + openDelay, execute: work)
@@ -220,15 +304,18 @@ final class RefHoverController: ObservableObject {
         }
     }
 
-    /// Clicking the reference entry toggles immediately without the anti-misclick delay.
+    /// Click the reference entry: open or close immediately, without the anti-misclick delay
     func clickButton() {
         openWork?.cancel()
         closeWork?.cancel()
         if isOpen {
-            buttonHover = false
+            // Pointer still on button after click-to-close: keep buttonHover=true and suppress auto-reopen until it leaves
+            suppressOpenUntilLeaveButton = true
+            buttonHover = true
             popoverHover = false
             setIsOpen(false)
         } else {
+            suppressOpenUntilLeaveButton = false
             buttonHover = true
             setIsOpen(true)
         }
@@ -237,17 +324,18 @@ final class RefHoverController: ObservableObject {
     func forceClose() {
         openWork?.cancel()
         closeWork?.cancel()
+        suppressOpenUntilLeaveButton = false
         buttonHover = false
         popoverHover = false
         setIsOpen(false)
     }
 
-    /// Pure predicate for timers and selftest.
+    /// Pure predicate used by the timer and selftest
     func evaluateOpen() {
         if buttonHover { setIsOpen(true) }
     }
 
-    /// Pure predicate for timers and selftest: close only when outside both button and popover and bridge.
+    /// Pure predicate used by the timer and selftest: close only after leaving button, popover and narrow bridge
     func evaluateClose() {
         if !buttonHover && !popoverHover && !(pointerInBridge?() ?? false) {
             setIsOpen(false)
@@ -277,16 +365,28 @@ final class RefHoverController: ObservableObject {
     }
 }
 
-// MARK: - Progressive floating panel (warm translucent high-contrast card, edge avoidance, hover protection)
+// MARK: - Progressive floating panel (high-contrast warm card, edge avoidance, anti-misclick hover)
 
 struct ProgressivePanelView: View {
+    /// Voice button 34pt + 12pt spacing = text left edge; the Clear button aligns to this value
+    static let voiceButtonWidth: CGFloat = 34
+    static let inputRowSpacing: CGFloat = 12
+    static let clearButtonLeading: CGFloat = voiceButtonWidth + inputRowSpacing
+    /// Long-text scroll cap: adapts to real content height with no fixed blank space for short text
+    static let originalPromptMaxHeight: CGFloat = 140
+    static let optimizedPromptMaxHeight: CGFloat = 420
+    static let placeholderText = "Enter a prompt, press Return to optimize"
+    static func adaptiveHeight(_ natural: CGFloat, max maxHeight: CGFloat) -> CGFloat {
+        min(max(natural, 1), maxHeight)
+    }
+
     @ObservedObject var state: AppState
     @ObservedObject var layout: PanelLayout
     let openURL: OpenURLAction
     @StateObject private var refHover = RefHoverController()
     @StateObject private var escapeMonitor = EscapeMonitor()
 
-    // Deep warm-brown translucent card with near-white primary text for contrast on any wallpaper.
+    // Deep warm-brown card with near-white primary text for contrast on any wallpaper
     private let inkPrimary = Color(red: 1.000, green: 0.976, blue: 0.945)
     private let inkSecondary = Color(red: 0.925, green: 0.855, blue: 0.824)
     private let inkMuted = Color(red: 0.820, green: 0.725, blue: 0.700)
@@ -339,31 +439,45 @@ struct ProgressivePanelView: View {
         }
         .onAppear {
             refHover.bind(state)
-            refHover.pointerInBridge = { [weak layout] in
-                guard let layout, let panel = layout.controller?.panel else { return false }
-                let pop = layout.geo.popoverScreenRect(
-                    origin: panel.frame.origin, cardAbove: layout.cardAbove,
-                    cardHeight: layout.cardHeight, popoverBelow: layout.popoverBelow,
-                    popoverShiftY: layout.popoverShiftY, height: layout.popoverHeight)
-                return pop.insetBy(dx: -4, dy: -4).contains(NSEvent.mouseLocation)
+            refHover.rectProvider = { [weak layout, weak state] in
+                guard let layout, let panel = layout.controller?.panel else { return (.zero, .zero) }
+                let origin = panel.frame.origin
+                let count = state?.result?.citations.count ?? 0
+                let refWidth = max(96, 92 + CGFloat(max(0, String(count).count - 1)) * 8)
+                let button = layout.geo.referenceButtonScreenRect(
+                    origin: origin, cardAbove: layout.cardAbove, cardHeight: layout.cardHeight,
+                    popoverBelow: layout.popoverBelow, popoverShiftY: layout.popoverShiftY,
+                    height: layout.popoverHeight, buttonWidth: refWidth)
+                let popover = layout.geo.popoverScreenRect(
+                    origin: origin, cardAbove: layout.cardAbove, cardHeight: layout.cardHeight,
+                    popoverBelow: layout.popoverBelow, popoverShiftY: layout.popoverShiftY,
+                    height: layout.popoverHeight)
+                return (button, popover)
             }
+            refHover.pointerInBridge = { [weak refHover] in
+                guard let rects = refHover?.rectProvider?() else { return false }
+                let p = refHover?.pointerLocation?() ?? NSEvent.mouseLocation
+                let bridge = rects.button.union(rects.popover).insetBy(dx: -6, dy: -6)
+                return bridge.contains(p) && !rects.button.contains(p) && !rects.popover.contains(p)
+            }
+            refHover.startPointerTracking()
             DispatchQueue.main.async {
                 NotificationCenter.default.post(name: .potetoFocusInput, object: nil)
             }
         }
+        .onDisappear { refHover.stopPointerTracking() }
         .onChange(of: state.result?.id) { _ in resetRefHover() }
     }
 
-    // Potato IP: 60x48; click and drag are fully separated; stays visible and draggable with the popover open.
+    // Potato IP: 60x48; drag and click-toggle fully separated; always visible and draggable with references open
     private var mascotView: some View {
         HStack(spacing: 0) {
             if layout.mascotAlign != .leading { Spacer(minLength: 0) }
             MosaicPotatoView(expression: state.expression)
                 .overlay(
                     MascotClickArea(
-                        menuItemTitles: (state.isCollapsed ? "Expand Input" : "Collapse Input", "Close",
-                                         state.isAlwaysOnTop ? "Turn Off Always on Top" : "Always on Top"),
                         isPinned: state.isAlwaysOnTop,
+                        hideOnOutsideClick: state.hideOnOutsideClick,
                         onLeftClick: {
                             withAnimation(.easeInOut(duration: 0.25)) { state.isCollapsed.toggle() }
                             if !state.isCollapsed { layout.focusPanel() }
@@ -373,12 +487,10 @@ struct ProgressivePanelView: View {
                         onMenuAction: { action in
                             switch action {
                             case "pin": state.isAlwaysOnTop.toggle()
-                            case "toggle":
-                                withAnimation(.easeInOut(duration: 0.25)) { state.isCollapsed.toggle() }
-                                if !state.isCollapsed { layout.focusPanel() }
-                            case "close": state.isClosed = true
+                            case "hideOnOutsideClick": state.hideOnOutsideClick.toggle()
                             case "reset": state.resetAll(); resetRefHover()
                             case "settings": state.showSettings = true
+                            case "quit": NSApp.terminate(nil)
                             default: break
                             }
                         },
@@ -392,12 +504,12 @@ struct ProgressivePanelView: View {
         .frame(width: layout.panelWidth)
     }
 
-    // MARK: Solid warm-brown card (opaque backdrop, no dark translucent sheet or heavy shadow)
+    // MARK: Solid warm-brown card (opaque, no dark translucent backing or heavy shadow)
 
     private var glassCard: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let result = state.result {
-                // Result state: top entry returns to input; the original prompt is shown below.
+                // Result state: "Ask another..." at the top; original prompt is shown in its own field
                 Button { state.backToInput() } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "waveform")
@@ -412,7 +524,7 @@ struct ProgressivePanelView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Return to input to write another prompt")
+                .help("Return to input to edit or write a new prompt")
 
                 Rectangle().fill(Color.white.opacity(0.16))
                     .frame(height: 1).padding(.vertical, 12)
@@ -421,23 +533,14 @@ struct ProgressivePanelView: View {
                     Text("Original Prompt")
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundColor(inkMuted)
-                    if result.input.count > 220 {
-                        ScrollView {
-                            Text(result.input)
-                                .font(.system(size: 14))
-                                .lineSpacing(3)
-                                .foregroundColor(inkSecondary)
-                                .textSelection(.enabled)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .frame(maxHeight: 140)
-                    } else {
+                    AdaptivePromptScrollView(maxHeight: Self.originalPromptMaxHeight) {
                         Text(result.input)
                             .font(.system(size: 14))
                             .lineSpacing(3)
                             .foregroundColor(inkSecondary)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -451,14 +554,7 @@ struct ProgressivePanelView: View {
                     .foregroundColor(inkMuted)
                     .padding(.bottom, 6)
 
-                if result.output.count > 240 {
-                    ScrollView {
-                        OptimizedPromptView(text: result.output,
-                                            inkPrimary: inkPrimary,
-                                            inkSecondary: inkSecondary)
-                    }
-                    .frame(maxHeight: 420)
-                } else {
+                AdaptivePromptScrollView(maxHeight: Self.optimizedPromptMaxHeight) {
                     OptimizedPromptView(text: result.output,
                                         inkPrimary: inkPrimary,
                                         inkSecondary: inkSecondary)
@@ -499,12 +595,12 @@ struct ProgressivePanelView: View {
                 }
                 .padding(.top, 20)
             } else {
-                HStack(alignment: .top, spacing: 12) {
+                HStack(alignment: .top, spacing: Self.inputRowSpacing) {
                     Button { state.toggleVoice() } label: {
                         iconHalo(
                             Image(systemName: state.voice.isRecording ? "mic.fill" : "waveform")
                                 .font(.system(size: 16, weight: .medium))
-                                .frame(width: 34, height: 34)
+                                .frame(width: Self.voiceButtonWidth, height: Self.voiceButtonWidth)
                                 .foregroundColor(state.voice.isRecording
                                     ? Color(red: 1.0, green: 0.62, blue: 0.58) : inkPrimary)
                                 .contentShape(Rectangle())
@@ -519,7 +615,8 @@ struct ProgressivePanelView: View {
                         text: $state.input,
                         onSubmit: { state.translate() },
                         inkColor: NSColor(red: 1.000, green: 0.980, blue: 0.950, alpha: 1),
-                        placeholder: "Write in plain English, then press Return to optimize"
+                        placeholder: Self.placeholderText,
+                        selectAllToken: state.selectAllToken
                     )
                     .onChange(of: state.input) { _ in state.noteTyping() }
                     .frame(maxWidth: .infinity)
@@ -538,7 +635,7 @@ struct ProgressivePanelView: View {
                     .padding(.top, 5)
                     .disabled(state.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .keyboardShortcut(.return, modifiers: .command)
-                    .help("Send (Return)")
+                    .help("Enhance and rewrite (Return)")
                     .accessibilityLabel("Send")
                 }
                 .frame(minHeight: 44)
@@ -562,6 +659,7 @@ struct ProgressivePanelView: View {
                         Spacer()
                     }
                     .padding(.top, 2)
+                    .padding(.leading, Self.clearButtonLeading)
                 }
 
                 if !state.warnMessage.isEmpty {
@@ -589,8 +687,8 @@ struct ProgressivePanelView: View {
         }
         .padding(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
         .frame(width: layout.cardWidth)
-        // Visible warm-brown translucent card: desktop content shows through subtly;
-        // near-white primary text with a light shadow keeps contrast on any wallpaper.
+        // Visible deep warm-brown card: no ultraThinMaterial, desktop subtly shows through;
+        // near-white primary text with a very light dark shadow keeps contrast on any wallpaper
         .background(
             RoundedRectangle(cornerRadius: 20)
                 .fill(LinearGradient(colors: [Color(red: 0.270, green: 0.162, blue: 0.176),
@@ -619,10 +717,9 @@ struct ProgressivePanelView: View {
         }
     }
 
-    // MARK: Reference trigger + anti-misclick hover
+    // MARK: Reference entry + geometry-driven hover (130ms open delay, instant dismiss, no top border or triangle)
 
     private func referenceZone(citations: [Citation]) -> some View {
-        let below = layout.popoverBelow
         let offsetY = layout.popoverShiftY - layout.popoverHeight
         let refWidth: CGFloat = max(96, 92 + CGFloat(max(0, String(citations.count).count - 1)) * 8)
         let label = AnyView(
@@ -637,15 +734,13 @@ struct ProgressivePanelView: View {
                 }
                 .foregroundColor(state.isRefOpen ? inkPrimary : inkSecondary)
                 .padding(.horizontal, 9).padding(.vertical, 6)
-                .background(RoundedRectangle(cornerRadius: 8)
-                    .stroke(state.isRefOpen ? inkSecondary.opacity(0.6) : Color.clear, lineWidth: 1))
             )
             .frame(width: refWidth, height: 28)
         )
         return RefHoverArea(
             onEnter: { refHover.setButtonHover(true) },
             onExit: {
-                // Never close while the pointer is entering the popover or the 4pt bridge.
+                // Never close while the pointer is entering the popover or the narrow bridge
                 if refHover.pointerInBridge?() ?? false { return }
                 refHover.setButtonHover(false)
             },
@@ -654,8 +749,8 @@ struct ProgressivePanelView: View {
         )
         .frame(width: refWidth, height: 28)
         .accessibilityLabel("References, \(citations.count) methodology entries")
-        // Overlay is anchored at the reference button's top-left: width 340, 8pt margin on each side
-        // relative to the 356 card (x = -8), triangle pointing at the button center; default y hugs the button top.
+        // Overlay origin is the reference button's top-left: 340pt wide, 8pt margin on each side of the card (x=-8),
+        // no top border or triangle; y=offsetY sits flush above the button with a 20pt top inset
         .overlay(alignment: .topLeading) {
             if !citations.isEmpty {
                 RefHoverArea(
@@ -665,8 +760,7 @@ struct ProgressivePanelView: View {
                     content: AnyView(
                         ReferencePopover(citations: citations, openURL: openURL,
                                          inkPrimary: inkPrimary, inkSecondary: inkSecondary, accent: accent,
-                                         triangleBelow: !below, height: layout.popoverHeight,
-                                         triangleOffsetX: 1 + refWidth / 2,
+                                         height: layout.popoverHeight,
                                          onNaturalHeight: { h in
                                              DispatchQueue.main.async {
                                                  guard abs(layout.popoverContentHeight - h) > 1 else { return }
@@ -709,7 +803,35 @@ private struct OptimizedPromptView: View {
     }
 }
 
-// MARK: - Reference popover content (opaque card to avoid desktop bleed-through)
+// MARK: - Content-height adaptive scroll (measures real text height, no blank space for short text)
+
+private struct PromptNaturalHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+private struct AdaptivePromptScrollView<Content: View>: View {
+    let maxHeight: CGFloat
+    @ViewBuilder let content: Content
+    @State private var naturalHeight: CGFloat = 0
+
+    var body: some View {
+        ScrollView {
+            content
+                .background(
+                    GeometryReader { g in
+                        Color.clear.preference(key: PromptNaturalHeightKey.self, value: g.size.height)
+                    }
+                )
+        }
+        .frame(height: ProgressivePanelView.adaptiveHeight(naturalHeight, max: maxHeight))
+        .onPreferenceChange(PromptNaturalHeightKey.self) { naturalHeight = $0 }
+    }
+}
+
+// MARK: - Reference popover content (opaque card, no desktop bleed-through or ghosting)
 
 private struct PopoverNaturalHeightKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
@@ -724,16 +846,21 @@ private struct ReferencePopover: View {
     let inkPrimary: Color
     let inkSecondary: Color
     let accent: Color
-    let triangleBelow: Bool
     let height: CGFloat
-    let triangleOffsetX: CGFloat
     let onNaturalHeight: (CGFloat) -> Void
 
     var body: some View {
+        // Content and opaque background share one layout frame: no outer stroke, no triangle, 20pt top inset
         VStack(alignment: .leading, spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    ForEach(citations) { c in
+                    ForEach(Array(citations.enumerated()), id: \.element.id) { idx, c in
+                        // Dividers appear only between entries, never before the first or across its link line
+                        if idx > 0 {
+                            Rectangle().fill(Color.white.opacity(0.14))
+                                .frame(height: 1)
+                                .padding(.horizontal, 22)
+                        }
                         VStack(alignment: .leading, spacing: 6) {
                             Text(c.title)
                                 .font(.system(size: 15, weight: .bold))
@@ -743,8 +870,8 @@ private struct ReferencePopover: View {
                                 Button {
                                     openURL(url)
                                 } label: {
-                                    HStack(spacing: 4) {
-                                        Text("\(c.displayBadge) ↗")
+                                    HStack(spacing: 5) {
+                                        Text(c.displayBadge.isEmpty ? c.title : c.displayBadge)
                                             .font(.system(size: 12.5, weight: .semibold))
                                         Image(systemName: "arrow.up.right.square")
                                             .font(.system(size: 11))
@@ -766,10 +893,6 @@ private struct ReferencePopover: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        if c.id != citations.last?.id {
-                            Rectangle().fill(Color.white.opacity(0.18))
-                                .frame(height: 1).padding(.top, 4)
-                        }
                     }
                 }
                 .padding(EdgeInsets(top: 20, leading: 22, bottom: 20, trailing: 22))
@@ -779,8 +902,9 @@ private struct ReferencePopover: View {
                     }
                 )
             }
-            .frame(width: 340, height: height)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .frame(width: 340, height: height)
         .onPreferenceChange(PopoverNaturalHeightKey.self) { h in
             if h > 0 { onNaturalHeight(h) }
         }
@@ -791,27 +915,6 @@ private struct ReferencePopover: View {
                                      startPoint: .topLeading, endPoint: .bottomTrailing)
                     .opacity(1.0))
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .stroke(Color(red: 1.0, green: 0.906, blue: 0.839).opacity(0.34), lineWidth: 1)
-        )
         .clipShape(RoundedRectangle(cornerRadius: 16))
-        .overlay(alignment: triangleBelow ? .bottomLeading : .topLeading) {
-            Path { p in
-                if triangleBelow {
-                    p.move(to: CGPoint(x: 0, y: 6))
-                    p.addLine(to: CGPoint(x: 14, y: 6))
-                    p.addLine(to: CGPoint(x: 7, y: 0))
-                } else {
-                    p.move(to: CGPoint(x: 0, y: 0))
-                    p.addLine(to: CGPoint(x: 14, y: 0))
-                    p.addLine(to: CGPoint(x: 7, y: 6))
-                }
-                p.closeSubpath()
-            }
-            .fill(Color(red: 0.270, green: 0.162, blue: 0.176).opacity(1.0))
-            .frame(width: 14, height: 6)
-            .offset(x: triangleOffsetX, y: 0)
-        }
     }
 }

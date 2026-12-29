@@ -2,9 +2,27 @@ import AppKit
 import SwiftUI
 import Combine
 import Carbon.HIToolbox
+import CryptoKit
 
 extension Notification.Name {
     static let potetoFocusInput = Notification.Name("poteto.focusInput")
+    static let potetoSelectAllInput = Notification.Name("poteto.selectAllInput")
+    static let potetoVoiceCaretToEnd = Notification.Name("poteto.voiceCaretToEnd")
+}
+
+/// Single source of truth for both the menu bar menu and the potato IP context menu.
+enum PotetoMenuSpec {
+    static let togglePanel = "Show/Hide Panel"
+    static let togglePanelWithHint = "Show/Hide Panel (⌥Space)"
+    static let pin = "Always on Top"
+    static let autoHide = "Auto-hide Input"
+    static let settings = "Settings"
+    static let reset = "Reset and Clear"
+    static let quit = "Quit"
+
+    static let sharedTitles: [String] = [pin, autoHide, settings]
+    static let statusTitles: [String] = [togglePanelWithHint] + sharedTitles + ["", quit]
+    static let mascotTitles: [String] = sharedTitles + ["", reset, quit]
 }
 
 // MARK: - Carbon global hotkey (defaults to Option+Space, no Accessibility permission required)
@@ -174,6 +192,17 @@ struct PanelGeometry: Sendable {
     }
 
     /// Approximate screen rect of the reference popover (excluded from outside-click detection).
+    func referenceButtonScreenRect(origin: CGPoint, cardAbove: Bool, cardHeight: CGFloat,
+                                   popoverBelow: Bool, popoverShiftY: CGFloat,
+                                   height: CGFloat, buttonWidth: CGFloat) -> CGRect {
+        let buttonTopLocal = cardAbove
+            ? panelHeight - bottomPad - mascotSize.height - mascotGap - 48
+            : topPad + mascotSize.height + mascotGap + cardHeight - 48
+        return CGRect(x: origin.x + cardLeft + 16,
+                      y: origin.y + panelHeight - (buttonTopLocal + 28),
+                      width: buttonWidth, height: 28)
+    }
+
     func popoverScreenRect(origin: CGPoint, cardAbove: Bool, cardHeight: CGFloat,
                            popoverBelow: Bool, popoverShiftY: CGFloat,
                            height: CGFloat) -> CGRect {
@@ -304,16 +333,18 @@ final class FloatingPanelController {
             }
         }
         // Clicking anywhere outside collapses the input card (the potato IP stays visible).
-        let onClick: (NSEvent) -> Void = { [weak self] event in
+        let globalClick: (NSEvent) -> Void = { [weak self] _ in
             guard let self else { return }
-            let point = (event.window === self.panel)
-                ? self.panel.convertToScreen(NSRect(origin: event.locationInWindow, size: .zero)).origin
-                : NSEvent.mouseLocation
+            let point = NSEvent.mouseLocation
             Task { @MainActor in self.handleOutsideClick(at: point) }
         }
-        outsideClickGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown, handler: onClick)
-        outsideClickLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
-            onClick(event)
+        outsideClickGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown, handler: globalClick)
+        // Panel-local clicks are judged synchronously to avoid async races with state changes.
+        outsideClickLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            if let self, event.window === self.panel {
+                let point = self.panel.convertToScreen(NSRect(origin: event.locationInWindow, size: .zero)).origin
+                MainActor.assumeIsolated { self.handleOutsideClick(at: point) }
+            }
             return event
         }
     }
@@ -327,29 +358,37 @@ final class FloatingPanelController {
 
     /// Any click outside the card, potato IP and reference popover immediately collapses the input card.
     @MainActor func handleOutsideClick(at point: NSPoint) {
+        guard state.hideOnOutsideClick, !state.shouldIgnoreOutsideClick() else { return }
         guard panel.isVisible, !state.isClosed, !state.showSettings else { return }
-        let origin = panel.frame.origin
-        let geo = layout.geo
-        let card = geo.cardScreenRect(origin: origin, cardAbove: layout.cardAbove,
-                                      cardHeight: layout.cardHeight)
-        let mascot = geo.mascotScreenRect(origin: origin, cardAbove: layout.cardAbove,
-                                          align: layout.mascotAlign)
-        if card.contains(point) || mascot.contains(point) { return }
-        if state.isRefOpen {
-            let pop = geo.popoverScreenRect(origin: origin, cardAbove: layout.cardAbove,
-                                            cardHeight: layout.cardHeight,
-                                            popoverBelow: layout.popoverBelow,
-                                            popoverShiftY: layout.popoverShiftY,
-                                            height: layout.popoverHeight)
-            if pop.contains(point) { return }
-        }
+        guard isOutsideClickPoint(point) else { return }
         if !state.isCollapsed {
             withAnimation(.easeInOut(duration: 0.18)) { state.isCollapsed = true }
         }
         state.isRefOpen = false
     }
 
-    private func currentVisibleFrame() -> CGRect {
+    /// Pure geometry: whether a click falls outside the card, potato IP and reference popover.
+    @MainActor func isOutsideClickPoint(_ point: NSPoint) -> Bool {
+        guard panel.isVisible else { return false }
+        let origin = panel.frame.origin
+        let geo = layout.geo
+        let card = geo.cardScreenRect(origin: origin, cardAbove: layout.cardAbove,
+                                      cardHeight: layout.cardHeight)
+        let mascot = geo.mascotScreenRect(origin: origin, cardAbove: layout.cardAbove,
+                                          align: layout.mascotAlign)
+        if card.contains(point) || mascot.contains(point) { return false }
+        if state.isRefOpen {
+            let pop = geo.popoverScreenRect(origin: origin, cardAbove: layout.cardAbove,
+                                            cardHeight: layout.cardHeight,
+                                            popoverBelow: layout.popoverBelow,
+                                            popoverShiftY: layout.popoverShiftY,
+                                            height: layout.popoverHeight)
+            if pop.contains(point) { return false }
+        }
+        return true
+    }
+
+    func currentVisibleFrame() -> CGRect {
         let point = NSEvent.mouseLocation
         let byMouse = NSScreen.screens.first { $0.visibleFrame.contains(point) }
         let byPanel = panel.screen
@@ -395,16 +434,23 @@ final class FloatingPanelController {
             : [.canJoinAllSpaces]
     }
 
-    @MainActor func toggle(triggerAt: Date? = nil) {
+    @MainActor func toggle(triggerAt: Date? = nil, suppressOutsideClickFor seconds: TimeInterval = 0) {
         if panel.isVisible {
+            state.stopVoiceIfRecording()
             panel.orderOut(nil)
         } else {
             let start = triggerAt ?? Date()
+            if seconds > 0 {
+                // Suppress the outside click immediately following first-launch auto-show.
+                state.suppressOutsideClickUntil = Date().addingTimeInterval(seconds)
+            }
             state.restore()
             placeMascot(at: currentMascotCenter, visible: currentVisibleFrame())
             // Activate the app and make the panel key so keyboard input goes straight to the input box.
             NSApp.activate(ignoringOtherApps: true)
             panel.makeKeyAndOrderFront(nil)
+            // Ensure the panel really appears even when activation is ignored for an accessory app.
+            panel.orderFrontRegardless()
             DispatchQueue.main.async {
                 NotificationCenter.default.post(name: .potetoFocusInput, object: nil)
             }
@@ -460,6 +506,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor in self?.panelController?.toggle(triggerAt: t) }
         }
         hotKey.register()
+        // Cold launch shows the panel once at the bottom right (fresh install or restart), so it is
+        // never hidden after an install/relaunch; ⌥Space or clicking the IP still toggles it in-session.
+        // --selftest returns above, --preview* controls display itself.
+        let isPreview = CommandLine.arguments.contains { $0.hasPrefix("--preview") }
+        if !isPreview {
+            _ = Self.shouldAutoShowPanelOnFirstLaunch(isPreview: false)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                guard let controller = self?.panelController, !controller.panel.isVisible else { return }
+                let vis = controller.currentVisibleFrame()
+                let g = controller.layout.geo
+                controller.moveMascot(to: NSPoint(x: vis.maxX - g.mascotSize.width / 2 - 12,
+                                                  y: vis.minY + g.mascotSize.height / 2 + 12))
+                controller.toggle(suppressOutsideClickFor: 2.0)
+            }
+        }
         if CommandLine.arguments.contains("--preview") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
                 self?.panelController?.toggle()
@@ -524,22 +585,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Legacy fixed first-launch key, kept for compatibility; actual gating uses a build fingerprint.
+    static let firstLaunchDefaultsKey = "poteto.didShowPanelOnFirstLaunch.v3"
+
+    /// Build fingerprint bound to the executable contents so every newly installed build shows once.
+    static func currentBuildID(bundle: Bundle = .main) -> String {
+        let exe = bundle.executableURL
+            ?? bundle.bundleURL.appendingPathComponent("Contents/MacOS/PotetoTranslatorEN")
+        guard let data = try? Data(contentsOf: exe) else {
+            return "fallback-\(bundle.infoDictionary?["CFBundleVersion"] as? String ?? "0")"
+        }
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func firstLaunchKey(for buildID: String) -> String {
+        "poteto.didShowPanelOnFirstLaunch.build.\(buildID)"
+    }
+
+    static func shouldAutoShowPanelOnFirstLaunch(
+        defaults: UserDefaults = .standard,
+        isPreview: Bool = false,
+        buildID: String? = nil
+    ) -> Bool {
+        guard !isPreview else { return false }
+        let id = buildID ?? currentBuildID()
+        let key = firstLaunchKey(for: id)
+        guard !defaults.bool(forKey: key) else { return false }
+        defaults.set(true, forKey: key)
+        defaults.set(true, forKey: firstLaunchDefaultsKey)
+        defaults.set(true, forKey: "poteto.didShowPanelOnFirstLaunch.v2")
+        defaults.set(true, forKey: "poteto.didShowPanelOnFirstLaunch")
+        return true
+    }
+
     static func makeStatusMenu(target: AppDelegate) -> NSMenu {
         let menu = NSMenu()
         menu.delegate = target
-        menu.addItem(withTitle: "Open Panel (⌥Space)", action: #selector(openPanel), keyEquivalent: "")
-        let pinItem = NSMenuItem(title: "Always on Top", action: #selector(toggleAlwaysOnTop), keyEquivalent: "")
+        let toggleItem = NSMenuItem(title: PotetoMenuSpec.togglePanelWithHint, action: #selector(togglePanel), keyEquivalent: "")
+        toggleItem.identifier = NSUserInterfaceItemIdentifier("togglePanel")
+        toggleItem.target = target
+        menu.addItem(toggleItem)
+        let pinItem = NSMenuItem(title: PotetoMenuSpec.pin, action: #selector(toggleAlwaysOnTop), keyEquivalent: "")
         pinItem.identifier = NSUserInterfaceItemIdentifier("pin")
         pinItem.target = target
         menu.addItem(pinItem)
-        menu.addItem(withTitle: "Settings", action: #selector(openSettings), keyEquivalent: ",")
+        let hideItem = NSMenuItem(title: PotetoMenuSpec.autoHide, action: #selector(toggleHideOnOutsideClick), keyEquivalent: "")
+        hideItem.identifier = NSUserInterfaceItemIdentifier("hideOnOutsideClick")
+        hideItem.target = target
+        menu.addItem(hideItem)
+        let settingsItem = NSMenuItem(title: PotetoMenuSpec.settings, action: #selector(openSettings), keyEquivalent: ",")
+        settingsItem.identifier = NSUserInterfaceItemIdentifier("settings")
+        settingsItem.target = target
+        menu.addItem(settingsItem)
         menu.addItem(NSMenuItem.separator())
-        menu.addItem(withTitle: "Quit", action: #selector(quit), keyEquivalent: "q")
+        menu.addItem(withTitle: PotetoMenuSpec.quit, action: #selector(quit), keyEquivalent: "q")
         return menu
     }
 
-    @objc private func openPanel() { panelController?.toggle() }
+    @objc private func togglePanel() { panelController?.toggle() }
     @objc private func toggleAlwaysOnTop() { state?.isAlwaysOnTop.toggle() }
+    @objc private func toggleHideOnOutsideClick() { state?.hideOnOutsideClick.toggle() }
     @objc private func openSettings() {
         state?.showSettings = true
         NSApp.activate(ignoringOtherApps: true)
@@ -548,10 +653,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 extension AppDelegate: NSMenuDelegate {
-    func menuWillOpen(_ menu: NSMenu) {
+    private func refreshMenuStates(_ menu: NSMenu) {
         menu.items.first(where: { $0.identifier?.rawValue == "pin" })?.state =
             (state?.isAlwaysOnTop ?? false) ? .on : .off
+        menu.items.first(where: { $0.identifier?.rawValue == "hideOnOutsideClick" })?.state =
+            (state?.hideOnOutsideClick ?? true) ? .on : .off
     }
+    func menuWillOpen(_ menu: NSMenu) { refreshMenuStates(menu) }
+    func menuDidClose(_ menu: NSMenu) { refreshMenuStates(menu) }
 }
 
 private func bundleResourceDir() -> URL {

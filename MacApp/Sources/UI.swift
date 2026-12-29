@@ -17,19 +17,34 @@ final class AppState: ObservableObject {
     @Published var isAlwaysOnTop = UserDefaults.standard.bool(forKey: "poteto.alwaysOnTop") {
         didSet { UserDefaults.standard.set(isAlwaysOnTop, forKey: "poteto.alwaysOnTop") }
     }
+    /// Collapse the input box on outside clicks; persisted in UserDefaults.
+    @Published var hideOnOutsideClick: Bool = UserDefaults.standard.object(forKey: "poteto.hideOnOutsideClick") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(hideOnOutsideClick, forKey: "poteto.hideOnOutsideClick") }
+    }
+    /// Non-persisted: briefly suppress outside-click collapse after "Try Another" to avoid async-height races.
+    var suppressOutsideClickUntil: Date = Date()
     @Published var voice = VoiceInput()
 
     // Progressive UI state (three states plus collapse/expand and context menu)
-    @Published var isCollapsed = false
+    /// Stop recording automatically when the input box collapses.
+    @Published var isCollapsed = false {
+        didSet { if isCollapsed { stopVoiceIfRecording() } }
+    }
     @Published var isClosed = false
     @Published var isRefOpen = false
     @Published var isMenuOpen = false
     @Published var copyDone = false
     @Published var warnMessage = ""
     @Published var flashExpression: PotatoExpression?
+    /// "Try Another" select-all is driven by a monotonic token rather than a one-shot notification.
+    @Published var selectAllToken = 0
     private var flashTimer: Timer?
     private var warnTimer: Timer?
     private var voiceLastTranscript = ""
+    /// Temporary tail of the current dictation segment: may be revised by the system, never touches earlier text.
+    private var voicePendingPartial = ""
+    /// Trailing comma added on a speaking pause; removed before submission so it never enters the prompt.
+    private var voiceTrailingCommaAdded = false
 
     var expression: PotatoExpression {
         if isMenuOpen { return .angry }
@@ -62,22 +77,33 @@ final class AppState: ObservableObject {
         }
     }
 
+    func shouldIgnoreOutsideClick(at date: Date = Date()) -> Bool {
+        date < suppressOutsideClickUntil || !hideOnOutsideClick
+    }
+
+    func stopVoiceIfRecording(reason: VoiceInput.StopReason = .hide) {
+        if voice.isRecording { voice.stop(reason: reason) }
+    }
+
     func backToInput() {
+        suppressOutsideClickUntil = Date().addingTimeInterval(0.25)
+        if isCollapsed { isCollapsed = false }
         result = nil
         notice = ""
         warnMessage = ""
         isRefOpen = false
         copyDone = false
+        selectAllToken += 1
         flash(.happy, 0.8)
-        DispatchQueue.main.async {
-            NotificationCenter.default.post(name: .potetoFocusInput, object: nil)
-        }
+        NotificationCenter.default.post(name: .potetoSelectAllInput, object: nil)
     }
 
     /// Clears the input and residual voice transcript without changing collapse/result/popover state.
     func clearInput() {
-        if voice.isRecording { voice.stop() }
+        stopVoiceIfRecording()
         voiceLastTranscript = ""
+        voicePendingPartial = ""
+        voiceTrailingCommaAdded = false
         input = ""
         notice = ""
         DispatchQueue.main.async {
@@ -86,8 +112,10 @@ final class AppState: ObservableObject {
     }
 
     func resetAll() {
-        voice.stop()
+        stopVoiceIfRecording()
         voiceLastTranscript = ""
+        voicePendingPartial = ""
+        voiceTrailingCommaAdded = false
         input = ""
         result = nil
         notice = ""
@@ -113,6 +141,9 @@ final class AppState: ObservableObject {
     }
 
     func translate() {
+        // Return stops recording and folds in the unconfirmed tail so no trailing audio is lost.
+        stopVoiceIfRecording(reason: .submit)
+        stripVoiceTrailingComma()
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { warn("Type a plain-language request first, or dictate it using the microphone"); return }
         notice = ""
@@ -192,8 +223,35 @@ final class AppState: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in self?.copyDone = false }
     }
 
-    /// Voice transcription and keyboard input share one text box: replace only the previous
-    /// cumulative transcript of this session, preserving all other text verbatim.
+    /// Trailing comma added when a speaking pause finalizes a segment; removed before submission.
+    nonisolated static let voicePauseCommaMark = ", "
+
+    /// Joiner between typed text and a dictation segment; no extra space after a pause comma.
+    nonisolated static func voiceAppendJoiner(for text: String) -> String {
+        if text.isEmpty || text.hasSuffix(" ") || text.hasSuffix("\n")
+            || text.hasSuffix(voicePauseCommaMark) || text.hasSuffix(",") { return "" }
+        return " "
+    }
+
+    /// Pause-finalized segments get ", " unless the recognizer already ended with punctuation.
+    nonisolated static func voicePauseComma(for text: String) -> String {
+        guard let last = text.last else { return "" }
+        if ",.!?;:".contains(last) { return "" }
+        return voicePauseCommaMark
+    }
+
+    /// Replace only the temporary tail of the current segment; earlier typed text and segments stay intact.
+    nonisolated static func voiceTextByReplacingPending(_ candidate: String, in current: String, pending: String) -> String {
+        var base = current
+        if !pending.isEmpty, base.hasSuffix(pending) {
+            base.removeLast(pending.count)
+        }
+        let t = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return base }
+        return base + voiceAppendJoiner(for: base) + t
+    }
+
+    /// Compatible incremental merge helper for legacy selftest expectations.
     nonisolated static func mergeVoiceTranscript(_ transcript: String, into current: String, previous: String) -> String {
         let t = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return current }
@@ -206,10 +264,58 @@ final class AppState: ObservableObject {
         return current.isEmpty ? t : current + t
     }
 
+    private func stripVoicePending() {
+        guard !voicePendingPartial.isEmpty, input.hasSuffix(voicePendingPartial) else {
+            voicePendingPartial = ""
+            return
+        }
+        input.removeLast(voicePendingPartial.count)
+        voicePendingPartial = ""
+    }
+
+    func showVoicePartial(_ text: String) {
+        stripVoicePending()
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        voicePendingPartial = Self.voiceAppendJoiner(for: input) + t
+        input += voicePendingPartial
+        NotificationCenter.default.post(name: .potetoVoiceCaretToEnd, object: nil)
+    }
+
+    func commitVoiceFinal(_ text: String, reason: VoiceInput.StopReason) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        stripVoicePending()
+        guard !t.isEmpty else { return }
+        input += Self.voiceAppendJoiner(for: input) + t
+        if reason == .pause {
+            let comma = Self.voicePauseComma(for: input)
+            if !comma.isEmpty {
+                input += comma
+                voiceTrailingCommaAdded = true
+            } else {
+                voiceTrailingCommaAdded = false
+            }
+        } else {
+            voiceTrailingCommaAdded = false
+        }
+        NotificationCenter.default.post(name: .potetoVoiceCaretToEnd, object: nil)
+    }
+
+    /// Removes the automatic pause comma before submission so it does not enter the original prompt.
+    func stripVoiceTrailingComma() {
+        guard voiceTrailingCommaAdded, input.hasSuffix(Self.voicePauseCommaMark) else {
+            voiceTrailingCommaAdded = false
+            return
+        }
+        input.removeLast(Self.voicePauseCommaMark.count)
+        voiceTrailingCommaAdded = false
+    }
+
     func toggleVoice() {
         if voice.isRecording {
-            // Stopping only ends capture; text already written to the input is preserved.
-            voice.stop()
+            // Manual stop only ends capture without adding a pause comma; existing text is kept.
+            voice.stop(reason: .manual)
+            voicePendingPartial = ""
             voiceLastTranscript = ""
             notice = ""
             return
@@ -222,14 +328,15 @@ final class AppState: ObservableObject {
             }
             voiceLastTranscript = ""
             do {
-                try voice.start(baseText: input) { [weak self] text in
-                    guard let self else { return }
-                    let merged = Self.mergeVoiceTranscript(
-                        text, into: self.input, previous: self.voiceLastTranscript
-                    )
-                    self.voiceLastTranscript = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if merged != self.input { self.input = merged }
-                }
+                try voice.start(
+                    baseText: input,
+                    onPartial: { [weak self] text in
+                        self?.showVoicePartial(text)
+                    },
+                    onFinal: { [weak self] text, reason in
+                        self?.commitVoiceFinal(text, reason: reason)
+                    }
+                )
             } catch {
                 notice = error.localizedDescription
             }
@@ -350,8 +457,8 @@ struct SettingsView: View {
             }
             GroupBox("Speech Recognition") {
                 VStack(alignment: .leading, spacing: 6) {
-                    Toggle("On-device recognition only (recommended; audio is never saved)", isOn: $state.voice.onDeviceOnly)
-                    Text("English (en-US) by default. Turn this off to use Apple cloud recognition; microphone audio stays in memory only.")
+                    Toggle("Prefer on-device recognition (audio is never saved)", isOn: $state.voice.onDeviceOnly)
+                    Text("English (en-US) by default. When on-device English assets are unavailable, recognition automatically falls back to Apple cloud; microphone audio stays in memory only.")
                         .font(.caption2).foregroundColor(.secondary)
                 }.padding(8)
             }

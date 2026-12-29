@@ -385,6 +385,38 @@ final class LocalRuleEngine {
             : buildFocusedRewrite(rule: rule, input: input)
     }
 
+    /// Extract scenario phrases listed after "including" / "such as" so every named case is covered.
+    private func extractScenarioPhrases(_ text: String) -> [String] {
+        let marker = text.range(of: "including ") ?? text.range(of: "such as ")
+        guard let range = marker else { return [] }
+        var tail = String(text[range.upperBound...])
+        for stop: Character in [";", ".", ":", ","] {
+            if let idx = tail.firstIndex(of: stop) { tail = String(tail[..<idx]); break }
+        }
+        return tail.components(separatedBy: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { $0.count >= 2 && $0.count <= 40 }
+            .prefix(6)
+            .map { String($0) }
+    }
+
+    /// Constraint/invariant requests must become verifiable conditions and per-scenario checks,
+    /// never the original sentence echoed back or a generic tail.
+    private func substantiveConstraintInstructions(for input: String) -> [String] {
+        let lower = input.lowercased()
+        let markers = ["ensure", "never", "must not", "cannot", "do not ", "don't ",
+                       "preserve", "without overwriting", "without deleting", "guarantee", "keep "]
+        guard markers.contains(where: { lower.contains($0) }) else { return [] }
+        let scenarios = extractScenarioPhrases(input)
+        let scenarioClause = scenarios.isEmpty
+            ? "each trigger scenario named in the original request"
+            : "each scenario named in the original request (\(scenarios.joined(separator: ", ")))"
+        return [
+            "Turn this constraint into a verifiable hard acceptance condition: specify exactly which existing content counts as protected, which parts may change, and the concrete evidence that proves nothing was deleted or overwritten",
+            "For \(scenarioClause), give reproducible steps, the expected visible result, and a pass/fail criterion that proves the constraint holds without sacrificing the original intent or existing functionality; treat any single violation as a failed run"
+        ]
+    }
+
     private func renderCoherentPrompt(rule: LocalRule, input: String) -> (String, [MethodologyEntry]) {
         let normalized = normalizeInput(input)
         let sentences = splitSentences(normalized)
@@ -436,8 +468,11 @@ final class LocalRuleEngine {
             paragraphs.append(paragraph)
         }
         if paragraphs.isEmpty { paragraphs.append(upgradeTerms(normalized) + ".") }
+        let constraintInstructions = substantiveConstraintInstructions(for: input)
         let last = paragraphs[paragraphs.count - 1]
-        if !last.contains("Check every requirement above") && !last.contains("Prove the result") {
+        if !constraintInstructions.isEmpty {
+            paragraphs[paragraphs.count - 1] += " " + constraintInstructions.joined(separator: " ")
+        } else if !last.contains("Check every requirement above") && !last.contains("Prove the result") {
             paragraphs[paragraphs.count - 1] += " Check every requirement above in a real scenario, and confirm each requested item is addressed while existing behavior stays intact."
         }
         return (paragraphs.joined(separator: "\n\n"), used)
@@ -463,6 +498,11 @@ final class LocalRuleEngine {
             used.append(cand.0)
         }
         let lens = methodologyLens(rule.strategy, concreteSpec: concrete, hasRealEntry: !used.isEmpty)
+        let constraintInstructions = substantiveConstraintInstructions(for: input)
+        if !constraintInstructions.isEmpty {
+            let body = "Turn the following requirement into an explicit, executable specification: \(core). \(lens); \(constraintInstructions.joined(separator: " "))"
+            return (body, used)
+        }
         let body = "Turn the following requirement into an explicit, executable specification: \(core). \(lens); confirm the current state and existing behavior that must stay unchanged, then break down the smallest executable steps and key boundaries. \(instruction). Check every requirement above in a real scenario, and confirm each requested item is addressed while existing behavior stays intact."
         return (body, used)
     }
