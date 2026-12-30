@@ -609,6 +609,57 @@ enum Selftest {
         print("[Constraint single-intent · substantive enhancement] \(constraintOK ? "PASS" : "FAIL") | length=\(constraintInput.count)→\(constraintOut.output.count) citations=\(constraintOut.citations.count)")
         if !constraintOK { failures.append("constraint_substantive_enhancement") }
 
+        // Numbered multi-item lists must enhance every item, not append one tail sentence from a global keyword.
+        let listInput = "1. When petting the cat, allow touching its little paw and show the emoji too\n2. On iOS, importing a cat from the photo album cannot open the album picker\n3. Touching the cat's ear gives no response; make touching the head or ear turn or run away\n4. Rename it to \"Look at Your Cat\""
+        let listOut = engine.translate(listInput)
+        let listBody = listOut.output
+        let listOK = listBody.contains("When petting the cat, allow touching its little paw")
+            && listBody.contains("On iOS, importing a cat from the photo album")
+            && listBody.contains("Touching the cat's ear gives no response")
+            && listBody.contains("Look at Your Cat")
+            && listBody.contains("Reproduce the reported failure")
+            && listBody.contains("trigger area, timing, visible feedback")
+            && listBody.contains("exact scope and placement of \"Look at Your Cat\"")
+            && listBody.contains("Verify every item above")
+            && listBody.contains("\n\n") && !listBody.contains("\n1.") && !listBody.contains("【")
+            && listBody.count > listInput.count + 180
+            && isCoherentBody(listBody) && citationsReal(listOut.citations)
+        print("[Numbered list · per-item enhancement] \(listOK ? "PASS" : "FAIL") | length=\(listInput.count)→\(listBody.count) paragraphs=\(listBody.components(separatedBy: "\n\n").count) citations=\(listOut.citations.count)")
+        if !listOK { failures.append("multi_item_per_item_enhancement") }
+
+        // Cmd+C on a selected range in the result area copies plain text; standard Edit menu has Copy.
+        let copyRoot = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        let copyTV = NSTextView(frame: copyRoot.bounds)
+        copyTV.isSelectable = true
+        copyTV.string = "Original prompt and optimized prompt"
+        copyRoot.addSubview(copyTV)
+        copyTV.selectedRange = NSRange(location: 9, length: 8)
+        let previousPasteboard = NSPasteboard.general.string(forType: .string)
+        let copiedSelection = PanelSelectionCopy.copySelectedText(in: copyRoot)
+        let pasteboardOK = copiedSelection == "prompt a"
+            && NSPasteboard.general.string(forType: .string) == "prompt a"
+        copyTV.selectedRange = NSRange(location: 0, length: 0)
+        let emptySelectionOK = PanelSelectionCopy.copySelectedText(in: copyRoot) == nil
+        AppDelegate.setupMainMenu()
+        let copyItem = NSApp.mainMenu?.items.first?.submenu?.items.first(where: { $0.keyEquivalent == "c" })
+        let menuCopyOK = copyItem?.action == #selector(NSTextView.copy(_:))
+        let nativeTV = SelectablePromptTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 80))
+        nativeTV.string = "Original prompt and optimized prompt"
+        nativeTV.selectedRange = NSRange(location: 9, length: 8)
+        let cmdCEvent = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                                         timestamp: 0, windowNumber: 0, context: nil,
+                                         characters: "c", charactersIgnoringModifiers: "c",
+                                         isARepeat: false, keyCode: 8)
+        let nativeShortcutOK = cmdCEvent.map { nativeTV.performKeyEquivalent(with: $0) } ?? false
+            && NSPasteboard.general.string(forType: .string) == "prompt a"
+        let selectionCopyOK = pasteboardOK && emptySelectionOK && menuCopyOK && nativeShortcutOK
+        if let previousPasteboard {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(previousPasteboard, forType: .string)
+        }
+        print("[Result selection Cmd+C copy] \(selectionCopyOK ? "PASS" : "FAIL") | selection=\(copiedSelection ?? "nil") empty_no_overwrite=\(emptySelectionOK) edit_menu=\(menuCopyOK)")
+        if !selectionCopyOK { failures.append("result_selection_copy_shortcut") }
+
         let ok = failures.isEmpty
         print(ok ? "=== SELFTEST ALL PASS ===" : "=== SELFTEST FAILED: \(failures.joined(separator: ", ")) ===")
         return ok

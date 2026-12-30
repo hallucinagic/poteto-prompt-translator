@@ -264,6 +264,43 @@ final class PanelLayout: ObservableObject {
     }
 }
 
+// MARK: - Copying selected text in the result area
+
+/// The result area uses SwiftUI `.textSelection(.enabled)`. In an accessory app without a
+/// standard Edit menu, the selected text view may not become first responder, so Cmd+C
+/// never reaches it. Walk the panel view hierarchy and copy the selected plain text directly.
+enum PanelSelectionCopy {
+    @MainActor
+    @discardableResult
+    static func copySelectedText(in root: NSView?) -> String? {
+        guard let root else { return nil }
+        var best: NSTextView?
+        var bestLength = 0
+        root.forEachDescendant { view in
+            guard let tv = view as? NSTextView, tv.isSelectable else { return }
+            let sel = tv.selectedRange()
+            guard sel.length > 0, sel.location + sel.length <= (tv.string as NSString).length else { return }
+            if tv.window?.firstResponder === tv || sel.length > bestLength {
+                best = tv
+                bestLength = sel.length
+            }
+        }
+        guard let tv = best else { return nil }
+        let selected = (tv.string as NSString).substring(with: tv.selectedRange())
+        guard !selected.isEmpty else { return nil }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(selected, forType: .string)
+        return selected
+    }
+}
+
+private extension NSView {
+    func forEachDescendant(_ body: (NSView) -> Void) {
+        body(self)
+        for sub in subviews { sub.forEachDescendant(body) }
+    }
+}
+
 // MARK: - AppKit non-activating floating panel
 @MainActor
 final class FloatingPanelController {
@@ -275,6 +312,7 @@ final class FloatingPanelController {
     private var screenObserver: NSObjectProtocol?
     private var outsideClickGlobalMonitor: Any?
     private var outsideClickLocalMonitor: Any?
+    private var copyKeyMonitor: Any?
 
     init(state: AppState) {
         self.state = state
@@ -347,11 +385,23 @@ final class FloatingPanelController {
             }
             return event
         }
+        // Cmd+C on selected result text: copy from the actual selected text view.
+        copyKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, event.window === self.panel else { return event }
+            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if mods == .command, let ch = event.charactersIgnoringModifiers?.lowercased(), ch == "c" {
+                if MainActor.assumeIsolated({ PanelSelectionCopy.copySelectedText(in: self.panel.contentView) != nil }) {
+                    return nil
+                }
+            }
+            return event
+        }
     }
 
     deinit {
         if let m = outsideClickGlobalMonitor { NSEvent.removeMonitor(m) }
         if let m = outsideClickLocalMonitor { NSEvent.removeMonitor(m) }
+        if let m = copyKeyMonitor { NSEvent.removeMonitor(m) }
         if let m = moveObserver { NotificationCenter.default.removeObserver(m) }
         if let m = screenObserver { NotificationCenter.default.removeObserver(m) }
     }
@@ -472,6 +522,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         if CommandLine.arguments.contains("--selftest") { return }
         NSApp.setActivationPolicy(.accessory)
+        Self.setupMainMenu()
 
         let resDir = bundleResourceDir()
         guard let corpus = CorpusStore(
@@ -574,6 +625,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         ctrl.moveMascot(to: target)
                     }
                 }
+                if CommandLine.arguments.contains("--preview-copy-check") {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
+                        guard let panel = self?.panelController?.panel else { return }
+                        var nativeResult: SelectablePromptTextView?
+                        panel.contentView?.forEachDescendant { view in
+                            guard nativeResult == nil, let tv = view as? SelectablePromptTextView,
+                                  tv.string.count > 40 else { return }
+                            nativeResult = tv
+                        }
+                        if let tv = nativeResult { tv.selectedRange = NSRange(location: 0, length: 6) }
+                        let copied = nativeResult?.copySelectedPlainText()
+                        let paste = NSPasteboard.general.string(forType: .string)
+                        let menuCopy = NSApp.mainMenu?.items.first?.submenu?
+                            .items.first(where: { $0.keyEquivalent == "c" })?.action == #selector(NSTextView.copy(_:))
+                        let line = "[COPY_CHECK] nativeResultView=\(nativeResult != nil) copied=\(copied ?? "nil") pasteboard=\(paste ?? "nil") mainMenuCopy=\(menuCopy)\n"
+                        try? line.write(toFile: "/tmp/poteto-en-copy-check.txt", atomically: true, encoding: .utf8)
+                    }
+                }
                 if CommandLine.arguments.contains("--preview-focus-log") {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                         guard let p = self?.panelController?.panel else { return }
@@ -586,6 +655,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Legacy fixed first-launch key, kept for compatibility; actual gating uses a build fingerprint.
+    /// Standard Edit menu so Cmd+C/Cmd+A dispatch through the responder chain in an accessory app.
+    static func setupMainMenu() {
+        guard NSApp.mainMenu == nil else { return }
+        let main = NSMenu()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(NSMenuItem(title: "Copy", action: #selector(NSTextView.copy(_:)), keyEquivalent: "c"))
+        editMenu.addItem(NSMenuItem(title: "Select All", action: #selector(NSTextView.selectAll(_:)), keyEquivalent: "a"))
+        let editItem = NSMenuItem(title: "Edit", action: nil, keyEquivalent: "")
+        editItem.submenu = editMenu
+        main.addItem(editItem)
+        NSApp.mainMenu = main
+    }
+
     static let firstLaunchDefaultsKey = "poteto.didShowPanelOnFirstLaunch.v3"
 
     /// Build fingerprint bound to the executable contents so every newly installed build shows once.

@@ -357,8 +357,113 @@ final class LocalRuleEngine {
         return s.isEmpty ? "this request" : String(s.prefix(48))
     }
 
+    /// Recognize numbered or bulleted lists so every item gets its own substantive enhancement
+    /// instead of letting one keyword from the whole list append a single tail sentence.
+    private func extractListedItems(_ input: String) -> [String]? {
+        let lines = input.split(separator: "\n", omittingEmptySubsequences: true)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard lines.count >= 2 else { return nil }
+        let marker = #"^(?:\(?\d{1,2}[).:)]|[•·\-*])\s+"#
+        var items: [String] = []
+        var markedCount = 0
+        for line in lines {
+            if let range = line.range(of: marker, options: .regularExpression) {
+                let body = String(line[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard body.count >= 2 else { return nil }
+                items.append(body)
+                markedCount += 1
+            } else if !items.isEmpty {
+                items[items.count - 1] += " " + line
+            } else {
+                return nil
+            }
+        }
+        return markedCount >= 2 ? items : nil
+    }
+
+    /// Per-item enhancement driven only by that item's own words, never by a keyword elsewhere in the list.
+    private func multiItemInstructions(for item: String) -> [String] {
+        let lower = item.lowercased()
+        let failureMarkers = ["cannot", "can't", "unable", "no response", "doesn't", "does not",
+                              "not working", "failed", "broken", "won't"]
+        let namingMarkers = ["rename", "name", "call it", "title", "label"]
+        let feedbackMarkers = ["emoji", "tap", "touch", "react", "reaction", "animation", "effect", "gesture"]
+        let hasFailure = failureMarkers.contains(where: { lower.contains($0) })
+        let hasFeedback = feedbackMarkers.contains(where: { lower.contains($0) })
+        if hasFailure {
+            var out = ["Reproduce the reported failure, record the exact trigger and current feedback, state the expected visible result, and define a pass/fail criterion that proves the issue is resolved"]
+            if hasFeedback {
+                out.append("Specify the trigger area, expected animation and visible feedback so the intended reaction is verified rather than assumed")
+            }
+            return out
+        }
+        if namingMarkers.contains(where: { lower.contains($0) }) {
+            let quoted = item.range(of: #"["“]([^"”]{1,40})["”]"#, options: .regularExpression)
+                .map { String(item[$0]).trimmingCharacters(in: CharacterSet(charactersIn: "\"“”")) }
+            let target = quoted.map { "\"\($0)\"" } ?? "the new name"
+            return ["Define the exact scope and placement of \(target), check its tone, length and readability against the stated intent, and screen for ambiguity or duplicates"]
+        }
+        if hasFeedback {
+            return ["Specify the trigger area, timing, visible feedback and expected states, and confirm consistent behavior across the target devices and input methods"]
+        }
+        let constraints = substantiveConstraintInstructions(for: item)
+        if !constraints.isEmpty { return [constraints[0]] }
+        return ["Turn this item into an explicit specification with its trigger, input, expected output and boundary conditions, then confirm it in a real usage path with reproducible steps"]
+    }
+
+    private func renderMultiItemPrompt(items: [String], input: String) -> (String, [MethodologyEntry]) {
+        var enriched: [String] = []
+        var usedInstructions: Set<String> = []
+        for item in items {
+            var clause = upgradeTerms(item.trimmingCharacters(in: .whitespacesAndNewlines))
+            while let last = clause.last, ".!?;,".contains(last) {
+                clause = String(clause.dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            let instructions = multiItemInstructions(for: item)
+                .filter { !usedInstructions.contains($0) }
+            if !instructions.isEmpty {
+                clause += ". " + instructions.joined(separator: " ") + "."
+                for ins in instructions { usedInstructions.insert(ins) }
+            } else {
+                clause += "."
+            }
+            enriched.append(clause)
+        }
+        let paragraphCount = min(3, max(2, Int(ceil(Double(enriched.count) / 2.0))))
+        let per = Int(ceil(Double(enriched.count) / Double(paragraphCount)))
+        var chunks: [[String]] = []
+        var idx = 0
+        while idx < enriched.count {
+            let end = min(enriched.count, idx + per)
+            chunks.append(Array(enriched[idx..<end]))
+            idx = end
+        }
+        var paragraphs = chunks.map { $0.joined(separator: " ") }
+        paragraphs.append("Verify every item above in a real usage path with reproducible steps, the expected visible or behavioral result, and a pass/fail criterion; treat any missing, unresponsive, or mismatched item as a failed run.")
+        var used: [MethodologyEntry] = []
+        var chosen: (MethodologyEntry, String)?
+        for (entry, _) in corpus.search(query: input, limit: 6) {
+            if let cand = compatibleAction(for: entry, theme: .result),
+               !usedInstructions.contains(cand.1) {
+                chosen = cand
+                break
+            }
+        }
+        if chosen == nil { chosen = fallbackActions(for: .result).first }
+        if let (entry, sentence) = chosen {
+            paragraphs[paragraphs.count - 1] += " " + sentence + "."
+            usedInstructions.insert(sentence)
+            used.append(entry)
+        }
+        return (paragraphs.joined(separator: "\n\n"), used)
+    }
+
     private func renderBody(rule: LocalRule, input: String) -> (String, [MethodologyEntry]) {
         if isInformational(input) { return (renderInformational(input), []) }
+        if let items = extractListedItems(input) {
+            return renderMultiItemPrompt(items: items, input: input)
+        }
         let obj = extractObject(input)
         let lower = input.lowercased()
         let hitTrigger = rule.triggerTerms.keys.contains { lower.contains($0.lowercased()) }

@@ -534,13 +534,9 @@ struct ProgressivePanelView: View {
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundColor(inkMuted)
                     AdaptivePromptScrollView(maxHeight: Self.originalPromptMaxHeight) {
-                        Text(result.input)
-                            .font(.system(size: 14))
-                            .lineSpacing(3)
-                            .foregroundColor(inkSecondary)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        SelectablePromptView(text: result.input,
+                                             fontSize: 14, fontWeight: .regular,
+                                             lineSpacing: 3, inkColor: NSColor(inkSecondary))
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -792,14 +788,14 @@ private struct OptimizedPromptView: View {
     let inkSecondary: Color
 
     var body: some View {
-        Text(text.trimmingCharacters(in: .whitespacesAndNewlines))
-            .font(.system(size: 15.5, weight: .regular))
-            .lineSpacing(5)
-            .foregroundColor(inkPrimary)
-            .shadow(color: Color.black.opacity(0.32), radius: 1, x: 0, y: 0.5)
-            .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.32)
+        shadow.shadowBlurRadius = 1
+        shadow.shadowOffset = NSSize(width: 0, height: -0.5)
+        return SelectablePromptView(text: text.trimmingCharacters(in: .whitespacesAndNewlines),
+                                    fontSize: 15.5, fontWeight: .regular,
+                                    lineSpacing: 5, inkColor: NSColor(inkPrimary),
+                                    shadow: shadow)
     }
 }
 
